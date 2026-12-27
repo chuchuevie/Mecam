@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<!-- Local-first: block all network connections except same-origin. This also blocks the MediaPipe tasks-vision usage-statistics beacon to odml.pa.googleapis.com (see LICENSE_AUDIT.md). -->
+<meta http-equiv="Content-Security-Policy" content="connect-src 'self' blob: data:">
+<title>Mecam (Claude) - static image model check</title>
+<style>
+  body { font: 13px/1.45 ui-sans-serif, system-ui, sans-serif; background:#0b0d12; color:#e5e7eb; margin:16px; }
+  pre { background:#141821; padding:10px; border-radius:6px; white-space:pre-wrap; }
+  canvas { max-width:45%; border:1px solid #333; margin-right:8px; }
+</style>
+</head>
+<body>
+<h2>Static image check (model level, no camera)</h2>
+<p>Upload a photo of ONE known hand (e.g. take a photo of your own LEFT hand with a normal camera, not a mirrored selfie preview).
+The page runs MediaPipe HandLandmarker in IMAGE mode on the photo and on its horizontal mirror, and prints the raw model label,
+score and Mecam's geometric chirality (positive = Left by derivation) for both. A consistent model inverts both outputs on the mirrored image.
+This checks conventions only; it is not a camera acceptance test.</p>
+<input type="file" id="file" accept="image/*">
+<label><input type="checkbox" id="cpu"> force CPU</label>
+<div style="margin-top:10px"><canvas id="c1"></canvas><canvas id="c2"></canvas></div>
+<pre id="out">waiting for an image...</pre>
+<script type="module" src="/src/app/modelCheck.ts"></script>
+</body>
+</html>

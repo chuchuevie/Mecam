@@ -1,0 +1,233 @@
+{
+  "schema": 1,
+  "id": "default",
+  "version": 4,
+  "name": "奶蛙 Naiwa",
+  "stickers": [
+    {
+      "id": "pengfu-gif",
+      "name": "捧腹大笑",
+      "file": "stickers/pengfu-gif.gif",
+      "animated": true,
+      "mime": "image/gif",
+      "group": "naiwa-gif"
+    },
+    {
+      "id": "baotou-gif",
+      "name": "抱头大笑",
+      "file": "stickers/baotou-gif.gif",
+      "animated": true,
+      "mime": "image/gif",
+      "group": "naiwa-gif"
+    },
+    {
+      "id": "cebing",
+      "name": "侧身捧肚",
+      "file": "stickers/cebing.png",
+      "animated": false,
+      "mime": "image/png",
+      "group": "naiwa"
+    },
+    {
+      "id": "pengfu",
+      "name": "经典捧腹",
+      "file": "stickers/pengfu.png",
+      "animated": false,
+      "mime": "image/png",
+      "group": "naiwa"
+    },
+    {
+      "id": "zhini",
+      "name": "指你大笑",
+      "file": "stickers/zhini.png",
+      "animated": false,
+      "mime": "image/png",
+      "group": "naiwa"
+    },
+    {
+      "id": "yangtou",
+      "name": "仰头大笑",
+      "file": "stickers/yangtou.png",
+      "animated": false,
+      "mime": "image/png",
+      "group": "naiwa"
+    },
+    {
+      "id": "yangtou2",
+      "name": "仰头捧腹",
+      "file": "stickers/yangtou2.png",
+      "animated": false,
+      "mime": "image/png",
+      "group": "naiwa"
+    },
+    {
+      "id": "zhanzi",
+      "name": "正面站姿",
+      "file": "stickers/zhanzi.png",
+      "animated": false,
+      "mime": "image/png",
+      "group": "naiwa"
+    },
+    {
+      "id": "zhizhi",
+      "name": "指指点点",
+      "file": "stickers/zhizhi.png",
+      "animated": false,
+      "mime": "image/png",
+      "group": "naiwa"
+    },
+    {
+      "id": "biye",
+      "name": "比耶吐舌",
+      "file": "stickers/biye.png",
+      "animated": false,
+      "mime": "image/png",
+      "group": "naiwa"
+    },
+    {
+      "id": "zhangkai",
+      "name": "张开双手",
+      "file": "stickers/zhangkai.png",
+      "animated": false,
+      "mime": "image/png",
+      "group": "naiwa"
+    },
+    {
+      "id": "baobi",
+      "name": "抱臂站立",
+      "file": "stickers/baobi.png",
+      "animated": false,
+      "mime": "image/png",
+      "group": "naiwa"
+    },
+    {
+      "id": "maomao",
+      "name": "猫猫趴",
+      "file": "stickers/maomao.png",
+      "animated": false,
+      "mime": "image/png",
+      "group": "naiwa"
+    },
+    {
+      "id": "tuosai",
+      "name": "趴着托腮",
+      "file": "stickers/tuosai.png",
+      "animated": false,
+      "mime": "image/png",
+      "group": "naiwa"
+    },
+    {
+      "id": "dunzhe",
+      "name": "蹲着托腮",
+      "file": "stickers/dunzhe.png",
+      "animated": false,
+      "mime": "image/png",
+      "group": "naiwa"
+    },
+    {
+      "id": "paxing",
+      "name": "吐舌爬行",
+      "file": "stickers/paxing.png",
+      "animated": false,
+      "mime": "image/png",
+      "group": "naiwa"
+    },
+    {
+      "id": "naishu-biye",
+      "name": "奶鼠比耶",
+      "file": "stickers/naishu-biye.png",
+      "animated": false,
+      "mime": "image/png",
+      "group": "naiwa-gif"
+    },
+    {
+      "id": "naishu-spin",
+      "name": "奶鼠比耶转圈",
+      "file": "stickers/naishu-spin.webp",
+      "animated": true,
+      "mime": "image/webp",
+      "group": "naiwa-gif"
+    },
+    {
+      "id": "naishu-dance",
+      "name": "奶鼠摇摆跳舞",
+      "file": "stickers/naishu-dance.webp",
+      "animated": true,
+      "mime": "image/webp",
+      "group": "naiwa-gif"
+    }
+  ],
+  "sounds": [
+    {
+      "slot": 1,
+      "label": "神秘叫声 1",
+      "file": "sounds/s1.mp3",
+      "rate": 1,
+      "gain": 1
+    },
+    {
+      "slot": 2,
+      "label": "神秘叫声 2",
+      "file": "sounds/s2.mp3",
+      "rate": 1,
+      "gain": 1
+    },
+    {
+      "slot": 3,
+      "label": "神秘叫声 3",
+      "file": "sounds/s3.mp3",
+      "rate": 1,
+      "gain": 1
+    },
+    {
+      "slot": 4,
+      "label": "神秘叫声 4",
+      "file": "sounds/s4.mp3",
+      "rate": 1,
+      "gain": 1
+    },
+    {
+      "slot": 5,
+      "label": "喵",
+      "file": "sounds/s5.mp3",
+      "rate": 1,
+      "gain": 1
+    },
+    {
+      "slot": 6,
+      "label": "奶鼠",
+      "file": "sounds/s6.mp3",
+      "rate": 1,
+      "gain": 1
+    },
+    {
+      "slot": 7,
+      "label": "奶蛙大笑",
+      "file": "sounds/s8.wav",
+      "rate": 1,
+      "gain": 1
+    },
+    {
+      "slot": 8,
+      "label": "奶蛙长笑",
+      "file": "sounds/s8.wav",
+      "rate": 1,
+      "gain": 1
+    }
+  ],
+  "rights": {
+    "status": "personal-use-unverified",
+    "source": "naiwahub.com / Nailong-Studio NaiWa-Wallpaper (see SOURCES.txt)",
+    "notes": "Collected from the web; commercial license not verified. Personal, non-commercial use only. Kept out of the git repo. Sounds: cut from recordings the user supplied (奶蛙多种音效, 奶鼠, miao, 奶蛙大笑), 2026-12-18."
+  },
+  "groups": [
+    {
+      "id": "naiwa-gif",
+      "name": "动图 · 奶鼠"
+    },
+    {
+      "id": "naiwa",
+      "name": "奶蛙静图"
+    }
+  ]
+}

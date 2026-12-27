@@ -1,0 +1,31 @@
+{
+  "name": "mecam",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Hand-gesture meme camera that runs fully in your browser: finger piano sounds, stickers you throw, slap and resize, laugh detection.",
+  "type": "module",
+  "scripts": {
+    "assets": "node scripts/copy-assets.mjs",
+    "dev": "npm run assets && vite --port 5174 --strictPort --host 127.0.0.1",
+    "build": "npm run assets && tsc --noEmit && vite build",
+    "preview": "vite preview --port 5174 --strictPort --host 127.0.0.1",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "replay": "tsx scripts/replay.ts",
+    "e2e": "python3 scripts/e2e.py",
+    "build:player": "npm run assets && tsc --noEmit && node scripts/build-player.mjs",
+    "release": "npm run build:player && node scripts/make-release.mjs"
+  },
+  "dependencies": {
+    "@fontsource/nunito": "5.3.1",
+    "@mediapipe/tasks-vision": "1.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "tsx": "4.23.15",
+    "typescript": "5.9.3",
+    "vite": "7.3.8",
+    "vitest": "4.1.12"
+  },
+  "license": "MIT"
+}

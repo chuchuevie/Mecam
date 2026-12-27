@@ -1,0 +1,12 @@
+node_modules/
+dist/
+public/wasm/
+*.log
+test-results/
+sessions/
+public/asset-manifest.json
+# the built-in sticker pack is committed (public/packs/default); local pack zips and the install marker are not
+public/packs/default/.installed
+mecam-pack*.zip
+release/out/
+github/
