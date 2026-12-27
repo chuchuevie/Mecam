@@ -1,0 +1,34 @@
+# Builds the player download package and publishes it as a GitHub Release when a version tag (v1.0, v1.1, v2.0 …)
+# is pushed. Title and notes come from release/notes/<tag>.md (first line "# Title").
+name: Publish download package
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Version tag to publish (e.g. v1.0)'
+        required: true
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run release
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          NOTES="release/notes/$TAG.md"
+          if [ -f "$NOTES" ]; then TITLE="$(head -1 "$NOTES" | sed 's/^# *//')"; tail -n +2 "$NOTES" > /tmp/notes.md; else TITLE="Mecam $TAG"; echo "Mecam $TAG" > /tmp/notes.md; fi
+          gh release create "$TAG" release/out/*.zip --title "$TITLE" --notes-file /tmp/notes.md --verify-tag
