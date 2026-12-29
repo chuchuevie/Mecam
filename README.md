@@ -56,7 +56,7 @@
 
 - **代码**：MIT 协议（见 [LICENSE](LICENSE)）。
 - **内置素材**：`public/packs/default` 里的奶蛙 / 奶鼠图片和声音来自网友二创，仅供个人、非商业的娱乐使用，版权归原作者，**不在 MIT 协议范围内**（见 `SOURCES.txt`）。如果你是原作者并希望移除，请提 issue。
-- **模型**：MediaPipe 模型为 Apache-2.0，见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+- **模型**：MediaPipe 模型为 Apache-2.0，字体等见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
 ## 开发
 
@@ -64,6 +64,7 @@
 npm install
 npm run dev        # 开发服务器 http://127.0.0.1:5174/
 npm test           # 单元测试
+python3 scripts/player_smoke.py  # 玩家界面的浏览器检查（先 npm run release）
 npm run build      # 生成 dist/
 npm run release    # 生成玩家下载包 release/out/Mecam-v….zip
 ```

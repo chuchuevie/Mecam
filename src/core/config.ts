@@ -3,7 +3,7 @@
  * Units: distances are in "hand sizes" (scale-normalised) unless stated, times in ms.
  */
 
-export const APP_VERSION = '1.0.0';
+export const APP_VERSION = '1.1.0';
 export const CONFIG_SCHEMA = 11;
 export const STORAGE_NS = 'mecam-claude:';
 
@@ -14,7 +14,7 @@ export interface IdentityConfig {
    *              what open-source-hands and hand-gesture-3d assume) -> physical = opposite(label)
    *  - 'direct': label already names the subject's anatomical hand (current Tasks Python API docs) -> physical = label
    * The docs disagree. Default 'direct' because (a) the current Tasks API reference says labels correspond to the
-   * subject's hands and invert for a mirrored image, and (b) the static-image check (QA_REPORT.md) found the raw
+   * subject's hands and invert for a mirrored image, and (b) the static-image check found the raw
    * label agrees with the independent geometric chirality under 'direct' and inverts on the mirrored image.
    * This is NOT a camera acceptance result: calibration / the label-vs-geometry monitor confirm it per setup.
    * Applied at exactly one boundary (normalizeLabel).
@@ -167,7 +167,7 @@ export interface ClapConfig {
    * Measured: real claps 0.18-0.47 just before contact; crossings 0.59-0.89 (palms stay facing the camera).
    */
   clapMaxPalmRatio: number;
-  /** OFF by default since v0.1.2: two live sessions showed too many false/missed claps (see QA_REPORT §7) */
+  /** OFF by default since v0.1.2: two live sessions showed too many false/missed claps */
   enabled: boolean;
 }
 
@@ -238,7 +238,7 @@ export interface RoutingConfig {
   /** v0.10 two-hand resize: while the right hand holds a sticker (pinch), a left thumb-index pinch scales it by
    *  the distance between the two pinches; letting go of the left pinch keeps the size (pinch again to go on) */
   twoHandSize: boolean;
-  /** v0.10 right-hand finger puppets: bending one right finger shows its Naiwa big over the hand */
+  /** v0.10 right-hand finger puppets: bending one right finger shows its sticker big over the hand */
   rightPuppets: boolean;
   /** v0.9 scatter: a right fist held this long, then the hand open within burstOpenMs */
   burstFistMs: number;

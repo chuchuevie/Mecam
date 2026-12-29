@@ -26,10 +26,11 @@ const KEY = STORAGE_NS + 'cutEdits';
 export function loadRecipes(): Record<string, CutRecipe> {
   try { const v = JSON.parse(localStorage.getItem(KEY) || '{}'); return v && typeof v === 'object' ? v : {}; } catch { return {}; }
 }
-export function saveRecipe(id: string, r: CutRecipe | null) {
+/** false when the browser's storage is full and the edit could not be kept */
+export function saveRecipe(id: string, r: CutRecipe | null): boolean {
   const all = loadRecipes();
   if (!r || (!r.ops.length && !r.fringe && !r.speck)) delete all[id]; else all[id] = r;
-  try { localStorage.setItem(KEY, JSON.stringify(all)); } catch { /* storage full: nothing we can do */ }
+  try { localStorage.setItem(KEY, JSON.stringify(all)); return true; } catch { return false; }
 }
 export const isEmptyRecipe = (r?: CutRecipe | null) => !r || (!r.ops.length && !r.fringe && !r.speck);
 

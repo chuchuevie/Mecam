@@ -12,6 +12,13 @@ Requires: pip install playwright ; a Chrome/Chromium binary. Start `npm run prev
 import argparse, json, os, sys, time
 from playwright.sync_api import sync_playwright
 
+def until(page, js, timeout=60):
+    # not wait_for_function: the page's own Content-Security-Policy forbids the eval it uses
+    end = time.time() + timeout
+    while not page.evaluate(js):
+        if time.time() > end: raise TimeoutError(js)
+        time.sleep(.1)
+
 ap = argparse.ArgumentParser()
 ap.add_argument('--url', default='http://127.0.0.1:5174/')
 ap.add_argument('--chrome', default=os.environ.get('CHROME', '/usr/bin/google-chrome'))
@@ -52,7 +59,7 @@ with sync_playwright() as p:
     for attempt in (1, 2):
         page.click('#btnStart')
         try:
-            page.wait_for_function('window.__mecam.running === true', timeout=60000)
+            until(page, 'window.__mecam.running === true')
             ok = True
         except Exception as e:
             ok = False
@@ -60,10 +67,13 @@ with sync_playwright() as p:
         check(f'[run {attempt}] camera + model start', ok, err.strip()[:300])
         info = page.evaluate('window.__mecam.tracker')
         check(f'[run {attempt}] model initialized', bool(info), json.dumps(info))
-        time.sleep(3)
+        t_end = time.time() + 15  # software rendering in CI is slow and uneven
+        while True:
+            hud_fps = page.evaluate("document.querySelector('#tab-hands').innerText.match(/frame (\\d+)/)")
+            frames = int(hud_fps[1]) if hud_fps else 0
+            if frames > 3 or time.time() > t_end: break
+            time.sleep(.25)
         status = page.locator('#status').inner_text()
-        hud_fps = page.evaluate("document.querySelector('#tab-hands').innerText.match(/frame (\\d+)/)")
-        frames = int(hud_fps[1]) if hud_fps else 0
         check(f'[run {attempt}] inference loop processed frames', frames > 3, f'frames={frames} status={status}')
         page.screenshot(path=os.path.join(a.out, f'e2e-run{attempt}-running.png'))
         page.click('#btnStop')
@@ -192,7 +202,7 @@ with sync_playwright() as p:
         mp.on('pageerror', lambda e: console_errors.append('modelcheck pageerror: ' + str(e)))
         mp.goto(a.url + 'model-check.html', wait_until='networkidle')
         mp.set_input_files('#file', a.image)
-        mp.wait_for_function('window.__modelCheck !== undefined', timeout=60000)
+        until(mp, 'window.__modelCheck !== undefined')
         res = mp.evaluate('window.__modelCheck')
         with open(os.path.join(a.out, 'model-check.json'), 'w') as f: json.dump(res, f, indent=2)
         check('model-check ran on supplied image', 'error' not in res, json.dumps(res)[:600])
@@ -206,7 +216,7 @@ with sync_playwright() as p:
         pg.on('pageerror', lambda e: console_errors.append('fakevideo pageerror: ' + str(e)))
         pg.goto(a.url, wait_until='networkidle')
         pg.click('#btnStart')
-        pg.wait_for_function('window.__mecam.running === true', timeout=60000)
+        until(pg, 'window.__mecam.running === true')
         snaps = []
         t_end = time.time() + 8
         while time.time() < t_end:

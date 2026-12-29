@@ -75,7 +75,7 @@ export class QASession {
   }
 
   markdown(meta: Record<string, unknown>): string {
-    const lines = [`# Mecam (Claude) Gesture Lab QA session ${this.id}`, '', '```json', JSON.stringify(meta, null, 2), '```', '',
+    const lines = [`# Mecam Gesture Lab QA session ${this.id}`, '', '```json', JSON.stringify(meta, null, 2), '```', '',
       'Human verdict is authoritative; auto verdict is a hint computed from recorded frames.', '',
       '| case | trials | human PASS | FAIL | UNCERTAIN | not judged | auto FAIL | wrong frames | unknown frames | dup frames | switches | acq median / p95 ms |', '|---|---|---|---|---|---|---|---|---|---|---|---|'];
     for (const c of CASES) {

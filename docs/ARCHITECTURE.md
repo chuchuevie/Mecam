@@ -1,4 +1,4 @@
-# ARCHITECTURE — Mecam P1 (Claude independent version)
+# Architecture
 
 ## Pipeline
 
@@ -9,7 +9,7 @@ CameraManager (1 stream, un-mirrored) ─► HandTracker (MediaPipe HandLandmark
 IdentityResolver ──► GestureEngine (per track) ──┐
    │            └──► ClapDetector (track pairs) ─┤
    │                                             ▼
-   └──────────────────────────────► ActionRouter / ConflictResolver ─► Actions ─► PlaceholderScene / PlaceholderAudio
+   └──────────────────────────────► ActionRouter / ConflictResolver ─► Actions ─► StickerWorld / audio
                                                                          │
 FrameRec recorder (ring buffer / full session) ◄─────────────────────────┘     CanvasCompositor (preview, mirror here only)
 UpstreamBaseline (Mode B, vendored kit, same frames) ── diagnostics only
@@ -26,9 +26,9 @@ UpstreamBaseline (Mode B, vendored kit, same frames) ── diagnostics only
 | user | `ux = W − px.x` (selfie perspective) | gesture directions (swipe left = user's left), positions in actions |
 | view | user if preview mirror ON, px if OFF | **renderer only** |
 
-Preview mirroring is a render transform. It never touches inference input, identity or gestures (QA case A14).
+Preview mirroring is a render transform. It never touches inference input, identity or gestures.
 
-## Identity (handoff §7)
+## Identity
 
 Per track: `rawHandedness, rawConfidence, normalizedHandedness, stablePhysicalSide, retainedSide, identityConfidence, evidence, state ∈ {candidate, confirmed, ambiguous, occluded, lost}, trackId, screenPosition, lastSeenAt, reason, switches`.
 
@@ -44,7 +44,7 @@ Per track: `rawHandedness, rawConfidence, normalizedHandedness, stablePhysicalSi
 
 ### Geometric chirality (independent evidence)
 
-In the un-mirrored, right-handed camera frame (x right, y down, z away), with `n = (pinkyMCP − indexMCP) × (middleMCP − wrist)` and `s = mean n̂·(tip − palmOrigin)/size` over thumb IP/tip, fingertips and index/middle PIPs: fingers and thumb sit on the palm side of the palm plane, so a right hand gives `s < 0`, a left hand `s > 0`, for any rotation including palm vs back view (derivation: a right palm facing the camera has the thumb at larger raw x, so `n = (−1,0,0)×(0,−1,0) = (0,0,1)` while the palm side is −z). It is a pseudoscalar, so mirroring the input flips it. Limits: relies on the model's relative depth; a flat, fully open hand gives `|s|` near 0 (deadzone ⇒ no evidence). Verified on synthetic hands (all poses, rolls, palm/back) and on one real photo with the real model (QA_REPORT §3); **not yet on live camera**.
+In the un-mirrored, right-handed camera frame (x right, y down, z away), with `n = (pinkyMCP − indexMCP) × (middleMCP − wrist)` and `s = mean n̂·(tip − palmOrigin)/size` over thumb IP/tip, fingertips and index/middle PIPs: fingers and thumb sit on the palm side of the palm plane, so a right hand gives `s < 0`, a left hand `s > 0`, for any rotation including palm vs back view (derivation: a right palm facing the camera has the thumb at larger raw x, so `n = (−1,0,0)×(0,−1,0) = (0,0,1)` while the palm side is −z). It is a pseudoscalar, so mirroring the input flips it. Limits: relies on the model's relative depth; a flat, fully open hand gives `|s|` near 0 (deadzone ⇒ no evidence). Verified on synthetic hands (all poses, rolls, palm/back) and on one real photo with the real model.
 
 ## Gestures (`gestures.ts`), clap (`clap.ts`), routing (`router.ts`)
 
@@ -59,6 +59,10 @@ In the un-mirrored, right-handed camera frame (x right, y down, z away), with `n
 
 `FrameRec` per frame: raw detections (landmarks/world rounded to 1e-5, label, score, index), every track's raw/normalized/stable/retained side, evidence, geometry, state, reason; events, actions, suppressions, clap phase, Mode B output, inference time. Ring buffer (3 min) or full-session recording. Export JSON (replayable), CSV, Markdown. Replay in the browser or CLI with any config.
 
-## Not in P1 (interfaces reserved)
+## Stickers, face and packs
 
-Face tracking, real assets/skin packs, recording (an audio tap `MediaStreamAudioDestinationNode` and a single compositor canvas already exist for P6), modes (Companion/Chaos/Avatar), Worker offload (inference is synchronous on the main thread; profile on the Mac first).
+- `src/core/world.ts`: sticker physics and hand interaction (grab, throw, slap, palm follow, push / pull resize). Pure logic.
+- `src/core/laugh.ts`: open-mouth laugh from FaceLandmarker blendshapes. `src/app/fx.ts`: the flying and circling stickers.
+- `src/app/pack.ts`: the built-in pack (`public/packs/default`), the player's own stickers (IndexedDB), pack zip import / export.
+- A pack is `manifest.json` + `stickers/` + `sounds/`. `role` on a sticker gives it a part: `laugh` (bursts from the mouth, circles the face), `fist` (pops up with a fist), `egg` (easter egg).
+- `art/make_pack.py` draws and synthesises the built-in pack.

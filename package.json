@@ -1,6 +1,6 @@
 {
   "name": "mecam",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "description": "Hand-gesture meme camera that runs fully in your browser: finger piano sounds, stickers you throw, slap and resize, laugh detection.",
   "type": "module",

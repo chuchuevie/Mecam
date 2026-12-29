@@ -1,5 +1,5 @@
 /**
- * Core data types for the Mecam (Claude) pipeline.
+ * Core data types for the Mecam pipeline.
  *
  * COORDINATE SPACES (see ARCHITECTURE.md §Coordinate spaces):
  *  - raw:   MediaPipe normalized landmarks of the UN-MIRRORED camera frame. x,y in 0..1, z relative depth

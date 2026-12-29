@@ -1,5 +1,5 @@
 /**
- * Common acceptance protocol (handoff §10). Case IDs (A01...) are distinct from track IDs (#1...).
+ * Common acceptance protocol . Case IDs (A01...) are distinct from track IDs (#1...).
  * `truth` tells the auto-metrics how ground truth can be known WITHOUT trusting the model:
  *  - 'single:Left' / 'single:Right': only one physical hand is in view; its side is the expected side.
  *  - 'pair-uncrossed': both hands visible and NOT crossed at all times -> the hand on the user's left is

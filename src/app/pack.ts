@@ -6,13 +6,15 @@
  *   synthesized test tones in audio.ts. Nothing third-party is bundled.
  * - "My pack" holds files the user picks on this computer. They are stored in this browser only
  *   (IndexedDB, database "mecam-claude"), are never uploaded, and are not part of the repository.
- *   Whether they may be published is the user's call (rights field), see LICENSE_AUDIT.md.
+ *   Whether they may be published is the user's call (rights field).
  */
 import { STORAGE_NS } from '../core/config';
 import { applyRecipe, isEmptyRecipe, loadRecipes, type CutRecipe } from './cutout';
 
-export interface StickerDef { id: string; name: string; blobKey?: string; mime?: string; builtin?: number; /** built-in pack file (served with the app) */ url?: string; file?: string; /** comes from the built-in pack (read-only) */ fromBase?: boolean; animated?: boolean; /** original file kept when the background was removed (undo) */ origBlobKey?: string; /** v0.14 row in the sticker tray (built-in: a group id; yours: the name you gave) */ group?: string }
+export interface StickerDef { id: string; name: string; blobKey?: string; mime?: string; builtin?: number; /** built-in pack file (served with the app) */ url?: string; file?: string; /** comes from the built-in pack (read-only) */ fromBase?: boolean; animated?: boolean; /** original file kept when the background was removed (undo) */ origBlobKey?: string; /** v0.14 row in the sticker tray (built-in: a group id; yours: the name you gave) */ group?: string; role?: StickerRole }
 export interface SoundDef { slot: number; label: string; /** v0.15 the name you gave it (built-in or yours) */ customLabel?: string; blobKey?: string; mime?: string; fileName?: string; rate: number; gain: number; stickerId?: string; url?: string; file?: string; fromBase?: boolean }
+/** the part a built-in sticker plays: laughing ones circle / burst, one pops up with a fist, easter-egg ones */
+export type StickerRole = 'laugh' | 'fist' | 'egg';
 export type RightsStatus = 'original' | 'licensed' | 'personal-use-unverified';
 export interface PackManifest {
   schema: 1;
@@ -26,6 +28,8 @@ export interface PackManifest {
   groups?: { id: string; name: string }[];
 }
 
+/** a pack zip may not unpack to more than this (a tiny crafted zip can blow up to gigabytes) */
+export const ZIP_MAX_BYTES = 256 * 1024 * 1024;
 export const LIMITS = { imageBytes: 8 * 1024 * 1024, audioBytes: 5 * 1024 * 1024, audioWarnSec: 3, maxStickers: 80 };
 export const IMAGE_TYPES = ['image/png', 'image/webp', 'image/gif', 'image/jpeg'];
 
@@ -468,7 +472,7 @@ export async function loadBuiltinPack(): Promise<PackManifest> {
     if (!r.ok) throw new Error('none');
     const m = (await r.json()) as PackManifest;
     const root = 'packs/default/';
-    m.stickers = (m.stickers ?? []).filter((s) => s.file).map((s) => ({ id: 'bi-' + s.id, name: s.name, url: root + s.file, animated: s.animated, mime: s.mime, group: s.group }));
+    m.stickers = (m.stickers ?? []).filter((s) => s.file).map((s) => ({ id: 'bi-' + s.id, name: s.name, url: root + s.file, animated: s.animated, mime: s.mime, group: s.group, role: s.role }));
     const sounds = (m.sounds ?? []).filter((s) => s.slot >= 1 && s.slot <= SLOTS.length);
     m.sounds = SLOTS.map((slot) => {
       const s = sounds.find((q) => q.slot === slot);
@@ -527,6 +531,22 @@ export async function exportUserPackZip(u: PackManifest): Promise<Blob> {
   return makeZip(files);
 }
 
+/** inflate, giving up as soon as the output passes `max` (the sizes written in a zip cannot be trusted) */
+async function inflate(raw: Uint8Array<ArrayBuffer>, max: number): Promise<Uint8Array> {
+  const rd = new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader();
+  const parts: Uint8Array[] = []; let n = 0;
+  for (;;) {
+    const { done, value } = await rd.read();
+    if (done) break;
+    n += value.length;
+    if (n > max) { await rd.cancel(); throw new Error('zip too large'); }
+    parts.push(value);
+  }
+  const out = new Uint8Array(n); let o = 0;
+  for (const q of parts) { out.set(q, o); o += q.length; }
+  return out;
+}
+
 /** v0.13: read a .zip (stored or deflated entries, e.g. one made here or by Finder / Windows "compress") */
 export async function readZip(buf: ArrayBuffer): Promise<Map<string, Uint8Array>> {
   const v = new DataView(buf), u8 = new Uint8Array(buf), out = new Map<string, Uint8Array>();
@@ -537,6 +557,7 @@ export async function readZip(buf: ArrayBuffer): Promise<Map<string, Uint8Array>
   const n = v.getUint16(e + 10, true);
   let p = v.getUint32(e + 16, true);
   const dec = new TextDecoder();
+  let total = 0;
   for (let k = 0; k < n; k++) {
     if (v.getUint32(p, true) !== 0x02014b50) throw new Error('broken zip');
     const method = v.getUint16(p + 10, true), csize = v.getUint32(p + 20, true);
@@ -546,8 +567,13 @@ export async function readZip(buf: ArrayBuffer): Promise<Map<string, Uint8Array>
     if (name.endsWith('/') || name.startsWith('__MACOSX/') || name.split('/').pop()!.startsWith('.')) continue;
     const start = lho + 30 + v.getUint16(lho + 26, true) + v.getUint16(lho + 28, true);
     const raw = u8.subarray(start, start + csize);
-    if (method === 0) out.set(name, raw.slice());
-    else if (method === 8) out.set(name, new Uint8Array(await new Response(new Blob([raw as Uint8Array<ArrayBuffer>]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer()));
+    let data: Uint8Array;
+    if (method === 0) data = raw.slice();
+    else if (method === 8) data = await inflate(raw as Uint8Array<ArrayBuffer>, ZIP_MAX_BYTES - total);
+    else continue;
+    total += data.length;
+    if (total > ZIP_MAX_BYTES) throw new Error('zip too large');
+    out.set(name, data);
   }
   return out;
 }
@@ -560,7 +586,18 @@ export function parsePackZip(files: Map<string, Uint8Array>): { stickers: { name
   const mimeOf = (f: string) => { const x = f.split('.').pop()!.toLowerCase(); return ({ png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', mp3: 'audio/mpeg', wav: 'audio/wav', ogg: 'audio/ogg', m4a: 'audio/mp4', aac: 'audio/aac' } as Record<string, string>)[x] ?? 'application/octet-stream'; };
   const res: ReturnType<typeof parsePackZip> = { stickers: [], sounds: [] };
   if (mf) {
+    // a shared pack is somebody else's file: take nothing from it on trust (a sticker without a name used to
+    // break every camera frame, a text "rate" broke the sound)
     const m = JSON.parse(new TextDecoder().decode(files.get(mf)!)) as PackManifest;
+    const arr = <T,>(x: T[] | undefined): T[] => (Array.isArray(x) ? x.filter((q) => q && typeof q === 'object') : []);
+    const str = (x: unknown, d: string, max = 60) => (typeof x === 'string' && x.trim() ? x.slice(0, max) : d);
+    const num = (x: unknown, lo: number, hi: number) => (typeof x === 'number' && Number.isFinite(x) ? Math.min(hi, Math.max(lo, x)) : 1);
+    const base = (f: string) => f.split('/').pop()!;
+    m.groups = arr(m.groups).filter((g) => typeof g.name === 'string');
+    m.stickers = arr(m.stickers).filter((s) => typeof s.file === 'string' && /^image\/(png|jpeg|gif|webp)$/.test(mimeOf(s.file)))
+      .map((s) => ({ ...s, name: str(s.name, base(s.file!).replace(/\.[^.]+$/, '')), mime: mimeOf(s.file!), animated: typeof s.animated === 'boolean' ? s.animated : undefined, group: typeof s.group === 'string' ? s.group : undefined }));
+    m.sounds = arr(m.sounds).filter((s) => typeof s.file === 'string' && Number.isInteger(s.slot))
+      .map((s) => ({ ...s, label: str(s.label, `slot ${s.slot}`, 40), mime: mimeOf(s.file!), rate: num(s.rate, 0.5, 2), gain: num(s.gain, 0, 1.5) }));
     for (const s of m.stickers ?? []) { const d = s.file && files.get(root + s.file); if (d) res.stickers.push({ name: s.name, data: d, mime: s.mime || mimeOf(s.file!), animated: s.animated, group: s.group && m.groups?.find((g) => g.id === s.group)?.name || s.group }); }
     for (const s of m.sounds ?? []) { const d = s.file && files.get(root + s.file); if (d && s.slot >= 1 && s.slot <= SLOTS.length) res.sounds.push({ slot: s.slot, label: s.label, data: d, mime: s.mime || mimeOf(s.file!), fileName: s.file!.split('/').pop()!, rate: s.rate ?? 1, gain: s.gain ?? 1 }); }
   } else {

@@ -51,7 +51,7 @@ export interface RenderOpts { mirror: boolean; mode: DiagMode; showVideo: boolea
 
 /** selection handles, as fractions of the box from its centre: 4 corners (overall size), 4 edges (width / height) */
 export const HANDLE_POS: [number, number][] = [[-0.5, -0.5], [0.5, -0.5], [-0.5, 0.5], [0.5, 0.5], [-0.5, 0], [0.5, 0], [0, -0.5], [0, 0.5]];
-export interface WorldView { fx?: LaughFx; puppet?: HandPuppet; world: StickerWorld; frame: (defId: string, now: number) => (CanvasImageSource & { width: number; height: number }) | undefined; showSelection: boolean; hint?: () => string; /** v0.14: shown under a held sticker (push / pull to resize) */ grabHint?: () => string; /** v0.15: shown when a size got fixed by resting the hand */ lockHint?: () => string; /** v0.16 hit sparks, scan line */ juice?: Juice }
+export interface WorldView { fx?: LaughFx; puppet?: HandPuppet; world: StickerWorld; frame: (defId: string, now: number) => (CanvasImageSource & { width: number; height: number }) | undefined; showSelection: boolean; hint?: () => string; /** v0.14: shown under a held sticker (push / pull to resize) */ grabHint?: () => string; /** v0.15: shown when a size got fixed by resting the hand */ lockHint?: () => string; /** v0.16 hit sparks, scan line */ juice?: Juice; /** v1.1: show the mouse resize squares */ mouseHandles?: () => boolean }
 
 export function render(ctx: CanvasRenderingContext2D, video: HTMLVideoElement | null, fr: PipelineFrame | null, up: UpstreamHand[] | null, scene: PlaceholderScene, o: RenderOpts, pack?: StickerSource, wv?: WorldView) {
   const W = ctx.canvas.width, H = ctx.canvas.height;
@@ -241,7 +241,8 @@ export function render(ctx: CanvasRenderingContext2D, video: HTMLVideoElement | 
           ctx.fillStyle = '#F5C842'; ctx.beginPath(); ctx.arc(hx, hy, 11, 0, Math.PI * 2); ctx.fill();
           ctx.fillStyle = '#18191A'; ctx.beginPath(); ctx.arc(hx, hy, 4, 0, Math.PI * 2); ctx.fill();
         }
-      } else {
+      }
+      if (!o.studio || wv.mouseHandles?.()) {
         ctx.fillStyle = '#F5C842';
         for (const [hx, hy] of HANDLE_POS) ctx.fillRect(cx + hx * w - 6, cy + hy * h - 6, 12, 12);
       }
@@ -278,7 +279,7 @@ export function render(ctx: CanvasRenderingContext2D, video: HTMLVideoElement | 
       continue;
     }
     if (p.x >= 0) {
-      // at the finger / hand that played it: a Naiwa-yellow ring and the sound's name rising from it
+      // at the finger / hand that played it: a yellow ring and the sound's name rising from it
       const cx = ux2v(p.x * W), cy = p.y * H, a = 1 - k;
       // v0.16: three rings going out like a sound wave from the finger that played it
       for (let i = 0; i < 3; i++) {

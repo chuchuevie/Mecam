@@ -11,7 +11,7 @@ import { PlaceholderAudio } from './audio';
 import { HANDLE_POS, PlaceholderScene, render, type DiagMode, type StickerSource, type WorldView } from './render';
 import { StickerWorld } from '../core/world';
 import { applyI18n, getLang, onLangChange, setLang, t } from './i18n';
-import { IMAGE_TYPES, LIMITS, PackRuntime, SLOTS, readZip, parsePackZip, decodeFrames, delBlob, emptyUserManifest, exportUserPackZip, getBlob, isAnimated, loadBuiltinPack, loadPack, newKey, putBlob, removeBackground, savePack, type PackManifest } from './pack';
+import { IMAGE_TYPES, LIMITS, PackRuntime, SLOTS, readZip, parsePackZip, decodeFrames, delBlob, emptyUserManifest, exportUserPackZip, getBlob, isAnimated, loadBuiltinPack, loadPack, newKey, putBlob, removeBackground, savePack, type PackManifest, type StickerRole } from './pack';
 import '@fontsource/nunito/latin-800.css';
 import { CameraManager, FaceTracker, HandTracker, MODEL_URL, TASKS_VISION_VERSION } from './tracker';
 import { LaughDetector } from '../core/laugh';
@@ -42,7 +42,7 @@ const ctx = canvas.getContext('2d')!;
 const camera = new CameraManager(video);
 const tracker = new HandTracker();
 const audio = new PlaceholderAudio();
-// v0.8 face: open-mouth laugh -> Naiwa laughs and pops up (blendshapes only, on this computer)
+// v0.8 face: open-mouth laugh -> the laugh sound and flying stickers (blendshapes only, on this computer)
 const face = new FaceTracker();
 const laugh = new LaughDetector();
 let faceOn = (() => { try { return localStorage.getItem(STORAGE_NS + 'face') !== '0'; } catch { return true; } })();
@@ -52,6 +52,7 @@ let lastFace: { present: boolean; jawOpen: number; smile: number; cx: number; cy
 const scene = new PlaceholderScene();
 const pack = new PackRuntime();
 let userPack: PackManifest = emptyUserManifest();
+let packChain: Promise<unknown> = Promise.resolve(); // see packEdit
 const stickerSource: StickerSource = {
   get count() { return pack.stickers.length; },
   image: (i) => pack.images.get(pack.stickers[i]?.id ?? ''),
@@ -71,8 +72,10 @@ const juice = new Juice();
 let scanned = false;
 const worldView: WorldView = {
   fx: laughFx, puppet, world, juice, frame: (defId, now) => pack.frame(defId, now), showSelection: true, hint: () => t('stageEmpty'), grabHint: () => t('pushHint'), lockHint: () => t('sizeLocked'),
-
+  // the resize squares show while the mouse is over the picture, so they do not clutter hand play
+  mouseHandles: () => performance.now() - lastPointer < 2500,
 };
+let lastPointer = -1e9;
 const worldKey = () => STORAGE_NS + 'world:main';
 let worldDirty = false;
 let worldLoaded = false;
@@ -99,6 +102,12 @@ function renderLibrary() {
   $('btnDelSel').onclick = () => { if (world.activeId != null) { world.remove(world.activeId); pipeline.router.endFollow(); worldDirty = true; renderLibrary(); } };
   $('btnClearAll').onclick = () => { world.clear(); pipeline.router.endFollow(); worldDirty = true; renderLibrary(); };
 }
+/** unlock audio (needs a click) and make sure the pack's sounds are decoded: they cannot be before the first unlock */
+async function readyAudio() {
+  await audio.unlock();
+  if (!pack.buffers.size) await pack.decodeSounds(audio.ctx!);
+  syncAudio();
+}
 function syncAudio() {
   audio.samples.clear();
   for (const slot of SLOTS) {
@@ -124,6 +133,7 @@ async function loadActivePack() {
   const hid = hiddenBuiltin();
   bi.stickers = bi.stickers.filter((s) => !hid.has(s.id));
   await pack.load(bi, userPack, audio.ctx);
+  if (audio.ctx && !pack.buffers.size) await pack.decodeSounds(audio.ctx); // audio was unlocked while the pack was loading
   syncAudio();
   loadWorld();
   if (activeTab === 'pack') renderPack();
@@ -131,10 +141,13 @@ async function loadActivePack() {
 }
 const buffer = new FrameBuffer(30 * 180);
 // full-session recording is ON by default (the 3-minute ring buffer silently lost most of session 2)
-let fullRecord: FrameRec[] | null = (() => { try { return localStorage.getItem(STORAGE_NS + 'fullRecord') === '0' ? null : []; } catch { return []; } })();
+// (lab only: in the player app nobody can export it, so it would just eat memory for as long as the camera runs)
+const isLab = () => document.body.classList.contains('lab');
+let fullRecord: FrameRec[] | null = __PLAYER__ ? null : (() => { try { return localStorage.getItem(STORAGE_NS + 'fullRecord') === '0' ? null : []; } catch { return []; } })();
 let showHistory = false;
 const session = new QASession();
 let running = false;
+let starting = false;
 let loopHandle = 0;
 let mirror = true;
 let mode: DiagMode = 'C';
@@ -150,7 +163,7 @@ let calState: { phase: 'idle' | 'countdown-left' | 'left' | 'countdown-right' | 
 let assetManifest: unknown = null;
 fetch('./asset-manifest.json').then((r) => (r.ok ? r.json() : null)).then((j) => (assetManifest = j)).catch(() => {});
 
-$('ver').textContent = `Claude independent v${APP_VERSION} · ${__BUILD_COMMIT__}`;
+$('ver').textContent = `v${APP_VERSION} · ${__BUILD_COMMIT__}`;
 
 function showError(msg: string | null) {
   const e = $('error');
@@ -161,14 +174,17 @@ function addLog(s: string) { log.push(s); if (log.length > 400) log.shift(); }
 
 // ------------------------------------------------------------------ camera lifecycle
 async function start() {
+  if (running || starting) return;
   showError(null);
+  starting = true; syncStudioState();
   $<HTMLButtonElement>('btnStart').disabled = true;
   try {
     $('status').textContent = 'unlocking audio...';
-    await audio.unlock();
-    if (!pack.buffers.size) { await pack.decodeSounds(audio.ctx!); syncAudio(); }
+    await readyAudio();
     $('status').textContent = 'requesting camera...';
     cameraInfo = await camera.start($<HTMLSelectElement>('selCam').value || undefined);
+    // unplugged, or taken away by the system: say so instead of freezing on the last frame
+    camera.stream?.getVideoTracks()[0]?.addEventListener('ended', () => { if (running) { stop(); showError(t('errCamLost')); } });
     refreshCameras();
     $('status').textContent = 'loading hand model (local files)...';
     if (!tracker.info) {
@@ -196,12 +212,23 @@ async function start() {
       : name === 'NotReadableError' ? 'The camera is in use by another app or tab. Close it or pick another camera.'
       : /fetch|404|model|wasm/i.test(String(err?.message)) ? `Model/WASM failed to load from ${MODEL_URL} / ./wasm. Run "npm run assets" (copies wasm) and check public/models.`
       : '';
-    showError(`Start failed: ${name} ${err?.message ?? e}\n${hint}`);
+    showError(isLab() ? `Start failed: ${name} ${err?.message ?? e}\n${hint}` : startErrorText(err));
     $('status').textContent = 'error';
     stop();
   } finally {
     $<HTMLButtonElement>('btnStart').disabled = running;
+    starting = false; syncStudioState();
   }
+}
+/** what a player can do about it, in their language */
+function startErrorText(err: DOMException): string {
+  const name = err?.name ?? '', msg = String(err?.message ?? err);
+  if (name === 'NotAllowedError') return t('errDenied');
+  if (name === 'NotFoundError' || name === 'OverconstrainedError') return t('errNoCam');
+  if (name === 'NotReadableError' || name === 'AbortError') return t('errBusy');
+  if (!navigator.mediaDevices?.getUserMedia) return t('errNoApi');
+  if (/fetch|404|model|wasm|import/i.test(msg)) return t('errModel');
+  return t('camError', { e: `${name} ${msg}`.trim() });
 }
 
 function stop() {
@@ -233,7 +260,7 @@ function onVideoFrame() {
     const r = tracker.detect(video);
     if (r) processFrame(r.frame, r.inferMs);
   } catch (e) {
-    showError(`Inference error: ${(e as Error).message}`);
+    showError(isLab() ? `Inference error: ${(e as Error).message}` : t('errInfer'));
   }
   if (faceOn && faceState === 'ready') {
     try {
@@ -256,7 +283,10 @@ async function initFace() {
   catch (e) { faceState = 'failed'; addLog(`[face] failed: ${(e as Error).message}`); toast(t('faceFail')); }
   syncFaceBtn();
 }
-/** v0.10 right-hand puppets: thumb .. pinky -> these Naiwas (else the built-in stickers in order) */
+/** v0.10 right-hand puppets: thumb .. pinky -> these stickers (else the built-in stickers in order) */
+/** Which stickers play which part. A pack marks them with "role" in its manifest; stickers of your own (e.g. an
+ *  imported pack) with one of these names take the part over from the built-in ones. */
+const byRole = (r: StickerRole) => pack.stickers.filter((s) => s.fromBase && s.role === r);
 const PUPPET_NAMES = ['捧腹大笑', '抱头大笑', '比耶吐舌', '张开双手', '指你大笑'];
 const FINGER_KEYS = ['fThumb', 'fIndex', 'fMiddle', 'fRing', 'fPinky'] as const;
 function puppetDefs(): string[] {
@@ -268,14 +298,17 @@ function puppetDefs(): string[] {
 }
 /** v0.12: a picture pops up with some sounds: fist -> 比耶吐舌 at the fist; both-hands V -> 奶鼠 between the hands.
  *  Looked up by name in the built-in set and in my stickers, so uploading an image named 奶鼠 is enough. */
-const SLOT_IMAGE: Record<number, string[]> = { 5: ['比耶吐舌'], 6: ['奶鼠比耶转圈', '奶鼠比耶', '奶鼠', '奶茶鼠', '鼠'] };
-function defByName(names: string[]): string | undefined {
-  for (const n of names) { const s = pack.stickers.find((q) => q.name === n) ?? pack.stickers.find((q) => q.name.includes(n)); if (s) return s.id; }
-  return undefined;
+const SLOT_IMAGE: Record<number, { names: string[]; role: StickerRole }> = { 5: { names: ['比耶吐舌'], role: 'fist' }, 6: { names: ['奶鼠比耶转圈', '奶鼠比耶', '奶鼠', '奶茶鼠', '鼠'], role: 'egg' } };
+function defFor(p: { names: string[]; role: StickerRole }): string | undefined {
+  const find = (list: typeof pack.stickers) => {
+    for (const n of p.names) { const s = list.find((q) => q.name === n) ?? list.find((q) => q.name.includes(n)); if (s) return s.id; }
+    return undefined;
+  };
+  return find(pack.stickers.filter((s) => !s.fromBase)) ?? byRole(p.role)[0]?.id ?? find(pack.stickers);
 }
 function popForSlot(slot: number, fr: PipelineFrame, trackId?: number) {
-  const names = SLOT_IMAGE[slot]; if (!names) return;
-  const def = defByName(names); if (!def) return;
+  const part = SLOT_IMAGE[slot]; if (!part) return;
+  const def = defFor(part); if (!def) return;
   syncFxSize();
   if (slot === 6) {
     // v0.15 easter egg, at random: the 奶鼠 pictures ride a tight ring around your face, or one 奶鼠 animation
@@ -290,7 +323,8 @@ function popForSlot(slot: number, fr: PipelineFrame, trackId?: number) {
       c = { x: cx, y: cy - span * 0.15, size: Math.max(160, span * 0.45) };
     }
     flipBoard($('stage'), t('eggBoard'));
-    const mice = pack.stickers.filter((s) => /鼠/.test(s.name));
+    const own = pack.stickers.filter((s) => !s.fromBase && /鼠/.test(s.name));
+    const mice = own.length ? own : byRole('egg').length ? byRole('egg') : pack.stickers.filter((s) => /鼠/.test(s.name));
     const list = mice.length ? mice : [pack.stickers.find((s) => s.id === def)!].filter(Boolean);
     const anim = list.filter((s) => s.animated);
     const now = performance.now();
@@ -301,20 +335,26 @@ function popForSlot(slot: number, fr: PipelineFrame, trackId?: number) {
     laughFx.popAt(def, h.userCenter.x, h.userCenter.y - h.size * 0.9, h.size * 2.3, 1900, performance.now());
   }
 }
-/** the laughing Naiwas that circle the face (else any laughing / animated one); the mouth stream uses every built-in */
+/** the laughing stickers that circle the face (else any laughing / animated one); the mouth stream uses every built-in */
 const LAUGH_NAMES = ['捧腹大笑', '抱头大笑', '仰头大笑', '仰头捧腹', '指你大笑', '经典捧腹'];
+const laughNamed = (list: typeof pack.stickers) => LAUGH_NAMES.map((n) => list.find((s) => s.name === n)?.id).filter((x): x is string => !!x);
 function laughDefs(): string[] {
   const all = pack.stickers;
-  const named = LAUGH_NAMES.map((n) => all.find((s) => s.name === n)?.id).filter((x): x is string => !!x);
+  const mine = laughNamed(all.filter((s) => !s.fromBase));
+  if (mine.length) return mine;
+  const roled = byRole('laugh').map((s) => s.id);
+  if (roled.length) return roled;
+  const named = laughNamed(all);
   if (named.length) return named;
   const anim = all.filter((s) => s.animated && /笑|laugh/i.test(s.name));
   return (anim.length ? anim : all.filter((s) => s.animated).length ? all.filter((s) => s.animated) : all).map((s) => s.id);
 }
-function syncFxSize() { laughFx.W = canvas.width; laughFx.H = canvas.height; const b = pack.stickers.filter((s) => s.fromBase && s.group !== 'naishu' && !/鼠/.test(s.name)).map((s) => s.id); laughFx.setDefs(laughDefs(), b.length ? b : laughDefs()); }
-/** open-mouth laugh: the laugh loops as long as you laugh, and laughing Naiwas burst out of your mouth */
+function syncFxSize() { laughFx.W = canvas.width; laughFx.H = canvas.height; const own = pack.stickers.filter((s) => !s.fromBase); const skinned = laughNamed(own).length > 0; const b = (skinned ? own : pack.stickers.filter((s) => s.fromBase && s.role !== 'egg')).filter((s) => !/鼠/.test(s.name)).map((s) => s.id); laughFx.setDefs(laughDefs(), b.length ? b : laughDefs()); }
+/** open-mouth laugh: the laugh loops as long as you laugh, and laughing stickers burst out of your mouth */
 function onLaughStart(f: { cx: number; cy: number; size: number }) {
   const slot = 7;
-  void audio.unlock().then(() => audio.play(slot, { loop: true }));
+  // the laugh may be over before the audio is ready: do not start a loop nobody will stop
+  void readyAudio().then(() => { if (laugh.laughing) audio.play(slot, { loop: true }); });
   flashPad(slot); pushFeed(slot);
   syncFxSize(); laughFx.startBurst({ x: f.cx, y: f.cy, size: f.size }, performance.now());
   addLog('[face] LAUGH start -> slot 7 (looping)');
@@ -338,7 +378,7 @@ function processFrame(frame: ReturnType<typeof toFrameInput>, inferMs: number, f
   fpsCount++;
   const now = performance.now();
   if (now - fpsT > 500) { fps = (fpsCount * 1000) / (now - fpsT); fpsCount = 0; fpsT = now; }
-  if (!fromReplay) {
+  if (!fromReplay && isLab()) {
     const rec = toRecord(fr, up, inferMs);
     buffer.push(rec);
     fullRecord?.push(rec);
@@ -366,7 +406,7 @@ function processFrame(frame: ReturnType<typeof toFrameInput>, inferMs: number, f
       const res = audio.play(slot, { loop: !!a.payload?.loop });
       popForSlot(slot, fr, a.trackId);
       if (a.payload?.loop) {
-        // the long laugh: laughing Naiwas circle around your face while the L is held (around the hand if no face)
+        // the long laugh: laughing stickers circle around your face while the L is held (around the hand if no face)
         const hp = fr.hands.find((h) => h.trackId === a.trackId);
         const c = lastFace?.present ? { x: lastFace.cx, y: lastFace.cy, size: lastFace.size } : hp ? { x: hp.userCenter.x, y: hp.userCenter.y - hp.size, size: hp.size * 1.4 } : { x: fr.input.width / 2, y: fr.input.height * 0.4, size: 220 };
         syncFxSize(); laughFx.startOrbit(c, now);
@@ -830,7 +870,7 @@ function renderPack() {
     <table><tr><th>slot</th><th>label</th><th>file</th><th>rate / gain</th><th>pops sticker</th></tr>${rows}</table>
     <div class="mut">Short clips (0.3–2 s) work best. Audio ≤ ${LIMITS.audioBytes >> 20} MB. Changes are saved at once.</div></div>
   ${lab ? `<div class="card"><div class="big">Make my uploads the built-in set (lab)</div>
-    <div class="mut">Downloads everything in "My stickers" and "Sounds" (after cut-out / erasing) as one .zip. Put the zip into the mecam-claude folder and restart with the launcher: it becomes the built-in set that every user of this copy sees. The pack folder is not committed to git.</div>
+    <div class="mut">Downloads everything in "My stickers" and "Sounds" (after cut-out / erasing) as one .zip. Put the zip into the project folder and restart with the launcher: it becomes the built-in set that every user of this copy sees. The pack folder is not committed to git.</div>
     <button id="btnZip" class="primary">Download pack (.zip)</button></div>` : ''}
   <div class="card labOnly"><div class="big">Rights (for your own record)</div>
     <div class="row">status <select id="selRights"><option value="original">original / made by me</option><option value="licensed">licensed (I have permission)</option><option value="personal-use-unverified">unverified: personal local use only, do not publish</option></select></div>
@@ -872,7 +912,7 @@ function renderPack() {
     await saveUserPack();
   };
   const zb = document.getElementById('btnZip');
-  if (zb) zb.onclick = async () => { zb.textContent = 'packing…'; const z = await exportUserPackZip(userPack); const a = document.createElement('a'); a.href = URL.createObjectURL(z); a.download = `mecam-pack-${new Date().toISOString().slice(0, 10)}.zip`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); zb.textContent = 'Download pack (.zip)'; packMsg = 'Pack downloaded: move it into the mecam-claude folder and restart the launcher.'; renderPack(); };
+  if (zb) zb.onclick = async () => { zb.textContent = 'packing…'; const z = await exportUserPackZip(userPack); const a = document.createElement('a'); a.href = URL.createObjectURL(z); a.download = `mecam-pack-${new Date().toISOString().slice(0, 10)}.zip`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); zb.textContent = 'Download pack (.zip)'; packMsg = 'Pack downloaded: move it into the project folder and restart the launcher.'; renderPack(); };
   $<HTMLInputElement>('inImg').onchange = async (e) => {
     const files = Array.from((e.target as HTMLInputElement).files ?? []);
     const bad: string[] = [];
@@ -958,9 +998,10 @@ function renderPack() {
   $('btnExpPack').onclick = () => download(`mecam-pack-${u.id}-v${u.version}.json`, JSON.stringify(u, null, 2), 'application/json');
 }
 
-async function deleteSticker(s: PackManifest['stickers'][number]) {
-  const i = userPack.stickers.indexOf(s);
-  if (i < 0) return;
+const deleteSticker = (s: PackManifest['stickers'][number]) => packEdit(() => deleteStickerNow(s.id));
+async function deleteStickerNow(id: string) {
+  const i = userPack.stickers.findIndex((q) => q.id === id), s = userPack.stickers[i];
+  if (!s) return;
   userPack.stickers.splice(i, 1);
   for (let k = world.inst.length - 1; k >= 0; k--) if (world.inst[k].defId === s.id) world.remove(world.inst[k].id);
   if (s.blobKey) await delBlob(s.blobKey).catch(() => {});
@@ -1072,7 +1113,7 @@ async function openCutEditor(id: string) {
     cv.setPointerCapture(e.pointerId); paint();
   };
   cv.onpointermove = (e) => { if (!stroke) return; const p = at(e); stroke.pts.push(+p.x.toFixed(4), +p.y.toFixed(4)); paint(); };
-  cv.onpointerup = () => { stroke = null; };
+  cv.onpointerup = cv.onpointercancel = () => { stroke = null; };
   q<HTMLButtonElement>('#erSpeck').onclick = () => { snap(); rec.speck = !rec.speck; syncCtl(); paint(); };
   q<HTMLButtonElement>('#erUndo').onclick = doUndo;
   q<HTMLButtonElement>('#erReset').onclick = () => { snap(); rec.ops = []; rec.fringe = 0; rec.speck = false; syncCtl(); paint(); };
@@ -1080,12 +1121,13 @@ async function openCutEditor(id: string) {
   const gsel = ov.querySelector<HTMLSelectElement>('#erGroup'), gnew = ov.querySelector<HTMLInputElement>('#erGroupNew');
   if (gsel && gnew) gsel.onchange = () => { gnew.hidden = gsel.value !== '__new'; if (!gnew.hidden) gnew.focus(); };
   const orig0 = ov.querySelector<HTMLButtonElement>('#erOrig');
-  if (orig0 && mine) orig0.onclick = async () => {
-    if (!mine.origBlobKey) return;
+  if (orig0 && mine) orig0.onclick = () => packEdit(async () => {
+    const mine = userPack.stickers.find((q) => q.id === id);
+    if (!mine?.origBlobKey) return;
     if (mine.blobKey) await delBlob(mine.blobKey).catch(() => {});
     mine.blobKey = mine.origBlobKey; mine.origBlobKey = undefined; mine.mime = undefined;
     close(); await saveUserPack(false); await loadActivePack(); renderSheet(); toast(t('undoCut'));
-  };
+  });
   q<HTMLButtonElement>('#erDel').onclick = async () => {
     close();
     if (mine) { await deleteSticker(mine); toast(t('del')); return; }
@@ -1093,8 +1135,9 @@ async function openCutEditor(id: string) {
     for (let k = world.inst.length - 1; k >= 0; k--) if (world.inst[k].defId === id) world.remove(world.inst[k].id);
     worldDirty = true; await loadActivePack(); renderSheet();
   };
-  q<HTMLButtonElement>('#erSave').onclick = async () => {
-    saveRecipe(id, rec);
+  q<HTMLButtonElement>('#erSave').onclick = () => packEdit(async () => {
+    const mine = userPack.stickers.find((q) => q.id === id);
+    if (!saveRecipe(id, rec)) toast(t('storageFull'));
     if (mine && gsel) {
       let g = gsel.value === '__new' ? (gnew?.value.trim() ?? '') : gsel.value;
       if (g === '__new') g = '';
@@ -1105,7 +1148,7 @@ async function openCutEditor(id: string) {
     close();
     await loadActivePack(); renderSheet();
     toast(t('cutSaved', { n: def.name }));
-  };
+  });
   q<HTMLButtonElement>('#erSave').focus();
 }
 async function openEraser(s: PackManifest['stickers'][number] | undefined) { if (s) await openCutEditor(s.id); }
@@ -1122,13 +1165,20 @@ $('btnResetObj').onclick = () => { const s = world.active; if (s) { s.scale = 1;
 // ------------------------------------------------------------------ mouse on the stage: select, move, resize
 {
   let drag: { mode: 'move' | 'corner' | 'x' | 'y'; id: number; ox: number; oy: number; d0: number; v0: number } | null = null;
-  const toUser = (e: PointerEvent) => {
+  const toUser = (e: { clientX: number; clientY: number }) => {
     const r = canvas.getBoundingClientRect();
     const vx = ((e.clientX - r.left) / r.width) * canvas.width, vy = ((e.clientY - r.top) / r.height) * canvas.height;
     const k = world.W / canvas.width, ky = world.H / canvas.height;
     return { x: (mirror ? vx : canvas.width - vx) * k, y: vy * ky, px: (6 * canvas.width) / r.width };
   };
+  // touch: dragging a sticker must not scroll the page; a touch next to the stickers still scrolls it
+  canvas.addEventListener('touchstart', (e) => {
+    const q = e.touches[0]; if (!q || e.touches.length > 1) return;
+    const p = toUser(q);
+    if (world.topAt(p.x, p.y)) e.preventDefault();
+  }, { passive: false });
   canvas.addEventListener('pointerdown', (e) => {
+    lastPointer = performance.now();
     const p = toUser(e);
     const a = world.active;
     if (a) {
@@ -1150,6 +1200,7 @@ $('btnResetObj').onclick = () => { const s = world.active; if (s) { s.scale = 1;
     if (s) { drag = { mode: 'move', id: s.id, ox: s.x - p.x, oy: s.y - p.y, d0: 1, v0: 1 }; s.vx = s.vy = 0; canvas.setPointerCapture(e.pointerId); }
   });
   canvas.addEventListener('pointermove', (e) => {
+    lastPointer = performance.now();
     canvas.style.cursor = 'default';
     if (!drag) return;
     const s = world.inst.find((q) => q.id === drag!.id);
@@ -1170,15 +1221,15 @@ $('btnResetObj').onclick = () => { const s = world.active; if (s) { s.scale = 1;
     if ((e.key === 'Delete' || e.key === 'Backspace') && world.activeId != null) { world.remove(world.activeId); pipeline.router.endFollow(); worldDirty = true; renderLibrary(); e.preventDefault(); }
   });
 }
-loadActivePack().catch((e) => addLog(`[pack] load failed: ${(e as Error).message}`));
+packChain = loadActivePack().catch((e) => addLog(`[pack] load failed: ${(e as Error).message}`));
 
 // ------------------------------------------------------------------ about
 $('tab-about').innerHTML = `<div class="card"><div class="big">About this build</div>
-  <p>Mecam Gesture Lab, Claude independent first implementation. P1 accepted for identity by the tester (sessions 1-3); <b>P2 (left audio sampler + right visual manipulation) implemented, awaiting camera testing</b>.</p>
+  <p>Mecam Gesture Lab v${APP_VERSION}: the test and diagnostic tools behind the Mecam camera.</p>
   <ul><li>Inference: MediaPipe Tasks Vision ${TASKS_VISION_VERSION} HandLandmarker, on-device, self-hosted model and WASM. No uploads.</li>
   <li>Input is never mirrored; the "Mirror preview" button changes the display only.</li>
   <li>Identity: motion-based one-to-one association + decaying evidence from (1) model label, normalized once, and (2) 3D geometric chirality. Unknown instead of guesses.</li>
-  <li>Built-in content is original (generated test tones and drawn stickers). Your own images/sounds (Pack tab) stay in this browser only and are never uploaded or committed.</li>
+  <li>Built-in content is original (see public/packs/default/SOURCES.txt). Your own images/sounds (Pack tab) stay in this browser only and are never uploaded or committed.</li>
   <li>Storage namespace: <code>${STORAGE_NS}</code> (browser storage of this address only).</li></ul></div>`;
 
 // ------------------------------------------------------------------ wiring
@@ -1227,6 +1278,7 @@ $('tabs').querySelectorAll<HTMLButtonElement>('button').forEach((b) => (b.onclic
   if (activeTab === 'replay') renderReplay();
 }));
 document.addEventListener('keydown', (e) => {
+  if (!isLab()) return; // QA shortcuts (Space, F, P, X, U, N) belong to the lab; in the player app Space must press buttons
   const tag = (e.target as HTMLElement).tagName;
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
     if (e.key === 'Escape') (e.target as HTMLElement).blur();
@@ -1310,14 +1362,26 @@ function addToStage(defId: string, btn?: HTMLElement) {
   const c = document.querySelector('#lib .count');
   if (c) c.textContent = t('onStage', { n: world.inst.length });
 }
-async function importImages(files: File[]) {
+/** pack edits run one after another: two at once (a zip and an image dropped together) overwrote each other's changes */
+function packEdit(fn: () => Promise<void>): Promise<void> {
+  const run = packChain.then(fn).catch((e) => {
+    addLog(`[pack] ${(e as Error)?.message ?? e}`);
+    toast(t((e as DOMException)?.name === 'QuotaExceededError' ? 'storageFull' : 'saveFailed'));
+  });
+  packChain = run;
+  return run;
+}
+const importImages = (files: File[]) => packEdit(() => importImagesNow(files));
+const importPack = (f: File) => packEdit(() => importPackNow(f));
+const setSoundFile = (slot: number, f: File) => packEdit(() => setSoundFileNow(slot, f));
+async function importImagesNow(files: File[]) {
   const u = userPack;
   let added = 0, cut = 0;
   const bad: string[] = [];
   for (const f of files) {
-    if (!IMAGE_TYPES.includes(f.type)) { bad.push(f.name); continue; }
+    if (!IMAGE_TYPES.includes(f.type)) { bad.push(t('notImage', { f: f.name })); continue; }
     if (f.size > LIMITS.imageBytes) { bad.push(t('tooBig', { f: f.name, m: LIMITS.imageBytes >> 20 })); continue; }
-    if (u.stickers.length >= LIMITS.maxStickers) break;
+    if (u.stickers.length >= LIMITS.maxStickers) { bad.push(t('trayFull', { n: LIMITS.maxStickers })); break; }
     const key = newKey();
     await putBlob(key, f);
     const def: (typeof u.stickers)[number] = { id: 's' + key, name: f.name.replace(/\.[^.]+$/, ''), blobKey: key, mime: f.type, animated: await isAnimated(f) };
@@ -1336,10 +1400,10 @@ async function importImages(files: File[]) {
   void cut;
 }
 /** v0.13: a whole sticker pack (.zip: what "export" writes, the built-in pack format, or just a zip of images) */
-async function importPack(f: File) {
-  let files: Map<string, Uint8Array>;
-  try { files = await readZip(await f.arrayBuffer()); } catch { toast(t('badZip')); return; }
-  const p = parsePackZip(files);
+async function importPackNow(f: File) {
+  let p: ReturnType<typeof parsePackZip>;
+  try { p = parsePackZip(await readZip(await f.arrayBuffer())); } catch { toast(t('badZip')); return; }
+  if (!p.stickers.length && !p.sounds.length) { toast(t('badZip')); return; }
   const u = userPack;
   let s = 0, a = 0;
   for (const st of p.stickers) {
@@ -1370,7 +1434,7 @@ async function exportMine() {
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   toast(t('exported', { f }));
 }
-async function setSoundFile(slot: number, f: File) {
+async function setSoundFileNow(slot: number, f: File) {
   if (!(f.type.startsWith('audio/') || /\.(mp3|wav|ogg|m4a|aac|webm)$/i.test(f.name))) { toast(t('notAudio', { f: f.name })); return; }
   if (f.size > LIMITS.audioBytes) { toast(t('tooBig', { f: f.name, m: LIMITS.audioBytes >> 20 })); return; }
   await audio.unlock();
@@ -1385,7 +1449,7 @@ async function setSoundFile(slot: number, f: File) {
   toast(t('soundSaved', { n: slot }));
 }
 function playSlot(slot: number) {
-  void audio.unlock().then(() => {
+  void readyAudio().then(() => {
     audio.play(slot);
     flashPad(slot); pushFeed(slot);
     scene.apply({ type: 'PLAY_SOUND', t: 0, frameId: 0, source: 'gesture', side: 'Left', confidence: 1, payload: { slot }, cause: 'test-button' } as never, canvas.width, canvas.height, performance.now(), { x: canvas.width * 0.25, y: canvas.height * 0.6 });
@@ -1393,7 +1457,7 @@ function playSlot(slot: number) {
 }
 
 const IC = {"play": "<svg viewBox=\"0 0 24 24\"><path d=\"M7 5l12 7-12 7z\"/></svg>", "up": "<svg viewBox=\"0 0 24 24\"><path d=\"M12 16V4M7 9l5-5 5 5M5 20h14\"/></svg>", "reset": "<svg viewBox=\"0 0 24 24\"><path d=\"M3 12a9 9 0 1 0 3-6.7L3 8\"/><path d=\"M3 3v5h5\"/></svg>", "cam": "<svg viewBox=\"0 0 24 24\"><rect x=\"3\" y=\"6\" width=\"13\" height=\"12\" rx=\"2\"/><path d=\"M16 10l5-3v10l-5-3\"/></svg>", "stop": "<svg viewBox=\"0 0 24 24\"><rect x=\"6\" y=\"6\" width=\"12\" height=\"12\" rx=\"2\"/></svg>", "vol": "<svg viewBox=\"0 0 24 24\"><path d=\"M4 10v4h4l5 4V6L8 10z\"/><path d=\"M16.5 9a4 4 0 0 1 0 6\"/></svg>", "help": "<svg viewBox=\"0 0 24 24\"><circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14M12 17.5v.01\"/></svg>", "hand": "<svg viewBox=\"0 0 24 24\"><path d=\"M8 13V5.5a1.5 1.5 0 0 1 3 0V11m0-6.5a1.5 1.5 0 0 1 3 0V11m0-4.5a1.5 1.5 0 0 1 3 0V14a6 6 0 0 1-6 6h-1a6 6 0 0 1-5-2.7L3 15a1.5 1.5 0 0 1 2.4-1.8L8 16\"/></svg>", "pen": "<svg viewBox=\"0 0 24 24\"><path d=\"M4 20h4L19 9l-4-4L4 16z\"/><path d=\"M13.5 6.5l4 4\"/></svg>", "x": "<svg viewBox=\"0 0 24 24\"><path d=\"M6 6l12 12M18 6L6 18\"/></svg>", "plus": "<svg viewBox=\"0 0 24 24\"><path d=\"M12 5v14M5 12h14\"/></svg>", "swap": "<svg viewBox=\"0 0 24 24\"><path d=\"M4 9h13l-3-3M20 15H7l3 3\"/></svg>", "size": "<svg viewBox=\"0 0 24 24\"><path d=\"M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7\"/></svg>"} as Record<string, string>;
-/** v0.14 sticker rows: built-in ones by the pack's groups (奶蛙动图 / 奶蛙静图 / 奶鼠), yours by the groups you give them */
+/** v0.14 sticker rows: built-in ones by the pack's groups , yours by the groups you give them */
 function sheetRows(tab: 'builtin' | 'mine'): { name: string; items: (typeof pack.stickers)[number][]; ungrouped?: boolean }[] {
   if (tab === 'builtin') {
     const base = pack.stickers.filter((s) => s.fromBase);
@@ -1410,7 +1474,7 @@ function sheetRows(tab: 'builtin' | 'mine'): { name: string; items: (typeof pack
   return rows;
 }
 /** the sticker the palm calls when nothing is on stage: the first one in the tray */
-function firstTrayId(): string | undefined { return sheetRows('builtin')[0]?.items[0]?.id ?? pack.stickers.find((s) => !s.fromBase)?.id; }
+function firstTrayId(): string | undefined { return laughNamed(pack.stickers.filter((s) => !s.fromBase))[0] ?? sheetRows('builtin')[0]?.items[0]?.id ?? pack.stickers.find((s) => !s.fromBase)?.id; }
 function renderSheet() {
   const el = $('lib');
   const base = pack.stickers.filter((s) => s.fromBase), mine = pack.stickers.filter((s) => !s.fromBase);
@@ -1439,10 +1503,10 @@ function renderSheet() {
   el.querySelectorAll<HTMLButtonElement>('[data-hide]').forEach((b) => (b.onclick = async () => {
     const id = b.dataset.hide!, h = hiddenBuiltin(); h.add(id); setHiddenBuiltin(h);
     for (let k = world.inst.length - 1; k >= 0; k--) if (world.inst[k].defId === id) world.remove(world.inst[k].id);
-    worldDirty = true; await loadActivePack(); renderSheet();
+    worldDirty = true; await packEdit(async () => { await loadActivePack(); renderSheet(); });
   }));
   const ub = document.getElementById('btnUnhide');
-  if (ub) ub.onclick = async () => { setHiddenBuiltin(new Set()); await loadActivePack(); renderSheet(); };
+  if (ub) ub.onclick = async () => { setHiddenBuiltin(new Set()); await packEdit(async () => { await loadActivePack(); renderSheet(); }); };
   const pz = document.getElementById('inPackZip') as HTMLInputElement | null;
   if (pz) pz.onchange = () => { const f = pz.files?.[0]; if (f) void importPack(f); };
   const xb = document.getElementById('btnExportMine');
@@ -1542,14 +1606,13 @@ function renderStudioPanel() {
     ev.stopPropagation();
     const slot = Number(b.dataset.prename);
     const pad = b.closest('.pad')!, g = pad.querySelector<HTMLElement>('.g')!;
-    const u = userPack.sounds.find((x) => x.slot === slot)!;
     const inp = document.createElement('input');
     inp.className = 'padName'; inp.maxLength = 16; inp.value = g.textContent ?? ''; inp.setAttribute('aria-label', t('renameSound'));
     pad.appendChild(inp); inp.focus(); inp.select();
     let done = false;
     const finish = async (save: boolean) => {
       if (done) return; done = true;
-      if (save) { const v = inp.value.trim(); u.customLabel = v && v !== pack.base.sounds.find((x) => x.slot === slot)?.label ? v : undefined; await saveUserPack(false); }
+      if (save) await packEdit(async () => { const u = userPack.sounds.find((x) => x.slot === slot)!; const v = inp.value.trim(); u.customLabel = v && v !== pack.base.sounds.find((x) => x.slot === slot)?.label ? v : undefined; await saveUserPack(false); });
       renderStudioPanel();
     };
     inp.onkeydown = (e) => { if (e.key === 'Enter') void finish(true); if (e.key === 'Escape') void finish(false); e.stopPropagation(); };
@@ -1561,12 +1624,12 @@ function renderStudioPanel() {
     p.addEventListener('dragleave', () => p.classList.remove('dropOver'));
     p.addEventListener('drop', (e) => { e.preventDefault(); p.classList.remove('dropOver'); const f = e.dataTransfer?.files?.[0]; if (f) void setSoundFile(Number(p.dataset.slot), f); });
   });
-  el.querySelectorAll<HTMLButtonElement>('[data-prestore]').forEach((b) => (b.onclick = async () => {
+  el.querySelectorAll<HTMLButtonElement>('[data-prestore]').forEach((b) => (b.onclick = () => packEdit(async () => {
     const s = userPack.sounds.find((q) => q.slot === Number(b.dataset.prestore))!;
     if (s.blobKey) await delBlob(s.blobKey).catch(() => {});
     s.blobKey = undefined; s.fileName = undefined; s.label = `slot ${s.slot}`;
     await saveUserPack(); renderStudioPanel();
-  }));
+  })));
 }
 // control capsule on the stage mirrors the (hidden) lab controls
 $('btnHelp').onclick = openHow;
@@ -1585,12 +1648,14 @@ $('sMute').onclick = () => { const m = $<HTMLInputElement>('ckMute'); m.checked 
 $<HTMLInputElement>('sVol').oninput = (e) => { const r = $<HTMLInputElement>('rngVol'); r.value = (e.target as HTMLInputElement).value; r.dispatchEvent(new Event('input')); };
 function syncStudioState() {
   const go = $('sGo');
-  go.innerHTML = running ? `${IC.stop}<span>${t('stop')}</span>` : `${IC.cam}<span>${t('start')}</span>`;
-  $('stateTxt').textContent = running ? t('stateLive') : t('stateIdle');
+  $<HTMLButtonElement>('sGo').disabled = starting;
+  document.title = isLab() ? 'Mecam Gesture Lab' : t('docTitle');
+  go.innerHTML = starting ? `${IC.cam}<span>${t('stateStarting')}</span>` : running ? `${IC.stop}<span>${t('stop')}</span>` : `${IC.cam}<span>${t('start')}</span>`;
+  $('stateTxt').textContent = starting ? t('loading') : running ? t('stateLive') : t('stateIdle');
   const l = $<HTMLSelectElement>('selCam'), sc = $<HTMLSelectElement>('sCam');
   sc.innerHTML = l.innerHTML; sc.value = l.value;
 }
-setInterval(() => { if (document.body.classList.contains('studio')) { const want = running ? 'live' : 'idle'; if ($('sGo').dataset.st !== want) { $('sGo').dataset.st = want; syncStudioState(); } } }, 250);
+setInterval(() => { if (document.body.classList.contains('studio')) { const want = starting ? 'starting' : running ? 'live' : 'idle'; if ($('sGo').dataset.st !== want) { $('sGo').dataset.st = want; syncStudioState(); } } }, 250);
 document.querySelectorAll<HTMLButtonElement>('.langSeg button').forEach((b) => (b.onclick = () => setLang(b.dataset.lang as 'zh' | 'en')));
 function syncLangButtons() { document.querySelectorAll<HTMLButtonElement>('.langSeg button').forEach((b) => { b.classList.toggle('on', b.dataset.lang === getLang()); b.setAttribute('aria-pressed', String(b.dataset.lang === getLang())); }); }
 onLangChange(() => { syncLangButtons(); syncFaceBtn(); renderLibrary(); renderStudioPanel(); syncStudioState(); if (!$('howModal').hidden) renderHow(); $('btnMode').textContent = document.body.classList.contains('lab') ? t('backToStudio') : t('lab'); });

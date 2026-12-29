@@ -19,9 +19,3 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-
----
-This license covers the source code. The sticker images and sounds in
-public/packs/default are fan-made material by their original creators and are
-NOT covered by this license; see public/packs/default/SOURCES.txt.
-The MediaPipe models in public/models are Apache-2.0 (see THIRD_PARTY_NOTICES.md).

@@ -10,9 +10,13 @@ const src = join(root, 'node_modules/@mediapipe/tasks-vision/wasm');
 const dst = join(root, 'public/wasm');
 const model = join(root, 'public/models/hand_landmarker.task');
 if (!existsSync(src)) { console.error('Missing node_modules/@mediapipe/tasks-vision/wasm. Run `npm install` first.'); process.exit(1); }
-if (!existsSync(model)) { console.error('Missing public/models/hand_landmarker.task (see README: npm run fetch-model or copy it).'); process.exit(1); }
+if (!existsSync(model)) { console.error('Missing public/models/hand_landmarker.task (it is part of the repository; restore it with git).'); process.exit(1); }
 mkdirSync(dst, { recursive: true });
 for (const f of readdirSync(src)) cpSync(join(src, f), join(dst, f));
+// licence texts travel with every copy of the built site
+mkdirSync(join(root, 'public/licenses'), { recursive: true });
+for (const f of ['LICENSE', 'THIRD_PARTY_NOTICES.md']) cpSync(join(root, f), join(root, 'public/licenses', f));
+cpSync(join(root, 'licenses'), join(root, 'public/licenses'), { recursive: true });
 const sha = (p) => createHash('sha256').update(readFileSync(p)).digest('hex');
 const pkg = JSON.parse(readFileSync(join(root, 'node_modules/@mediapipe/tasks-vision/package.json'), 'utf8'));
 const manifest = {

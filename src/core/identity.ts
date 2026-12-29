@@ -1,7 +1,7 @@
 /**
  * IdentityResolver: raw detections -> tracks with a STABLE PHYSICAL (anatomical) side.
  *
- * Design rules (handoff §7):
+ * Design rules :
  *  - Track identity (trackId) and physical role (stablePhysicalSide) are separate.
  *  - Association is motion/shape based (one-to-one optimal assignment with velocity prediction),
  *    NOT label based by default and never screen-position-as-identity.

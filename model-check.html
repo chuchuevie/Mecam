@@ -2,9 +2,9 @@
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<!-- Local-first: block all network connections except same-origin. This also blocks the MediaPipe tasks-vision usage-statistics beacon to odml.pa.googleapis.com (see LICENSE_AUDIT.md). -->
-<meta http-equiv="Content-Security-Policy" content="connect-src 'self' blob: data:">
-<title>Mecam (Claude) - static image model check</title>
+<!-- Local-first: block all network connections except same-origin. This also blocks the MediaPipe tasks-vision usage-statistics beacon to odml.pa.googleapis.com (see THIRD_PARTY_NOTICES.md). -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; worker-src 'self' blob:; connect-src 'self' blob: data:; object-src 'none'; base-uri 'none'">
+<title>Mecam - static image model check</title>
 <style>
   body { font: 13px/1.45 ui-sans-serif, system-ui, sans-serif; background:#0b0d12; color:#e5e7eb; margin:16px; }
   pre { background:#141821; padding:10px; border-radius:6px; white-space:pre-wrap; }

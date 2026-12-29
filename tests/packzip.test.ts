@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { deflateRawSync } from 'node:zlib';
-import { makeZip, parsePackZip, readZip } from '../src/app/pack';
+import { readFileSync } from 'node:fs';
+import { ZIP_MAX_BYTES, makeZip, parsePackZip, readZip } from '../src/app/pack';
+import { APP_VERSION } from '../src/core/config';
 
 /** a minimal deflated zip, like Finder / Windows "compress" makes (crc left 0: the reader does not check it) */
 function deflatedZip(files: { name: string; data: Uint8Array }[]): ArrayBuffer {
@@ -37,5 +39,25 @@ describe('v0.13 sticker pack zips', () => {
     expect(p.sounds.length).toBe(1);
     const bare = parsePackZip(await readZip(deflatedZip([{ name: 'pics/猫猫.png', data: png }, { name: 'pics/readme.txt', data: png }])));
     expect(bare.stickers.map((s) => s.name)).toEqual(['猫猫']);
+  });
+});
+
+describe('v1.1 packs from other people', () => {
+  const file = new Uint8Array([1, 2, 3]);
+  const parse = (m: unknown) => parsePackZip(new Map([['manifest.json', new TextEncoder().encode(JSON.stringify(m))], ['stickers/a.png', file], ['stickers/x.svg', file], ['sounds/a.wav', file]]));
+  it('cleans up a malformed manifest', () => {
+    const p = parse({ groups: 3, stickers: [null, { file: 'stickers/a.png' }, { file: 'stickers/x.svg', name: 'x' }, { file: 7 }], sounds: [{ slot: 1.5, file: 'sounds/a.wav' }, { slot: 2, file: 'sounds/a.wav', rate: 'fast', gain: 99 }] });
+    expect(p.stickers.map((s) => s.name)).toEqual(['a']);
+    expect(p.sounds).toHaveLength(1);
+    expect(p.sounds[0]).toMatchObject({ slot: 2, rate: 1, gain: 1.5, label: 'slot 2' });
+  });
+  it('refuses a zip that unpacks to far more than a pack', async () => {
+    const big = new Uint8Array(ZIP_MAX_BYTES + 1);
+    await expect(readZip(deflatedZip([{ name: 'a.png', data: big }]))).rejects.toThrow('too large');
+  });
+});
+describe('v1.1 release metadata', () => {
+  it('package.json and the app show the same version', () => {
+    expect(JSON.parse(readFileSync('package.json', 'utf8')).version).toBe(APP_VERSION);
   });
 });

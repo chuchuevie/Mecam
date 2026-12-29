@@ -30,7 +30,7 @@ const server = http.createServer((req, res) => {
     let p = decodeURIComponent(u.pathname);
     if (p.endsWith('/')) p += 'index.html';
     const file = path.normalize(path.join(ROOT, p));
-    if (!file.startsWith(ROOT)) { res.writeHead(403); res.end(); return; }
+    if (!file.startsWith(ROOT + path.sep)) { res.writeHead(403); res.end(); return; }
     fs.stat(file, (err, st) => {
       if (err || !st.isFile()) { res.writeHead(404, { 'content-type': 'text/plain' }); res.end('not found'); return; }
       res.writeHead(200, { 'content-type': TYPES[path.extname(file).toLowerCase()] ?? 'application/octet-stream', 'content-length': st.size, 'cache-control': 'no-cache' });

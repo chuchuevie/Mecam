@@ -31,7 +31,7 @@ jobs:
           node-version: 22
           cache: npm
       - if: steps.chk.outputs.skip != '1'
-        run: npm ci && npm run release
+        run: npm ci && npm test && npm run release
       - if: steps.chk.outputs.skip != '1'
         name: Create the release
         env:

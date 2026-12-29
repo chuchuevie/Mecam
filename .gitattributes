@@ -1,0 +1,6 @@
+* text=auto
+*.bat text eol=crlf
+*.command text eol=lf
+*.task binary
+*.webp binary
+*.wav binary

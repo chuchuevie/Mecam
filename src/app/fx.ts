@@ -1,8 +1,8 @@
 /**
  * Laugh effects (v0.9), drawn over everything, not part of the sticker world (they cannot be grabbed or slapped):
- *   - burst: laughing Naiwas shoot out of the mouth, more keep spraying out while the laugh goes on, then they fly
+ *   - burst: laughing stickers shoot out of the mouth, more keep spraying out while the laugh goes on, then they fly
  *     off and fade when it ends;
- *   - orbit: laughing Naiwas circle around the face (left L held), spinning off when it ends.
+ *   - orbit: laughing stickers circle around the face (left L held), spinning off when it ends.
  * Coordinates are user-space px (selfie view), like the world.
  */
 export interface FxCenter { x: number; y: number; size: number }
@@ -35,7 +35,7 @@ export class LaughFx {
   W = 1280; H = 720;
 
   private burstDefs: string[] = [];
-  /** orbit uses the laughing ones; the mouth stream uses every built-in Naiwa */
+  /** orbit uses the laughing ones; the mouth stream uses every built-in sticker */
   setDefs(defs: string[], burstDefs: string[] = defs) { this.defs = defs; this.burstDefs = burstDefs.length ? burstDefs : defs; }
   get busy() { return this.parts.length > 0; }
   get orbiting() { return this.orbitOn; }
@@ -147,7 +147,7 @@ export class LaughFx {
 }
 
 /**
- * v0.10 right-hand finger puppet: one big Naiwa over the right hand. It hangs on the hand with springs, so it
+ * v0.10 right-hand finger puppet: one big sticker over the right hand. It hangs on the hand with springs, so it
  * lags, overshoots and wobbles: moving the hand sideways swings it, moving it toward / away from the camera makes
  * it bounce bigger / smaller, and the fingers opening or closing together squash it like jelly.
  */
