@@ -237,7 +237,7 @@ with sync_playwright() as p:
     # MediaPipe prints its TFLite delegate notice through console.error; it is information, not a failure
     relevant = [e for e in console_errors if 'favicon' not in e and e not in csp_blocked and not e.startswith('INFO: Created TensorFlow Lite')]
     check('no console/page errors', not relevant, relevant[:5])
-    external = sorted(h for h in hosts if h not in ('127.0.0.1:5174', 'localhost:5174') and not h.startswith('data') and not h.startswith('blob'))
+    external = sorted(h for h in hosts if h != a.url.split('/')[2] and not h.startswith('data') and not h.startswith('blob'))
     check('all network requests same-origin (no third-party fetches)', not external, sorted(hosts))
     check('no failed network requests', not [u for u in failed if 'favicon' not in u], failed[:5])
     b.close()

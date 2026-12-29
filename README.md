@@ -17,7 +17,6 @@
 
 需要电脑上装有 [Node.js](https://nodejs.org)（国内镜像：<https://npmmirror.com/mirrors/node/>）。Mac 上已有 python3 也可以。
 
-也可以直接打开网页版（GitHub Pages，见仓库右侧 About 里的链接），同样只在你本地运行。
 
 ## 手势
 
@@ -80,7 +79,7 @@ npm run release    # 生成玩家下载包 release/out/Mecam-v….zip
 
 **Mecam** is a camera toy: the left hand plays sounds like a finger piano, the right hand grabs, throws, slaps and resizes stickers, and an open-mouth laugh makes laughing Naiwa frogs burst out of your mouth. Everything runs locally in the browser (MediaPipe models shipped with the app; no network connections allowed by the page's CSP).
 
-- **Play**: download `Mecam-v….zip` from Releases, unzip, double-click `启动 Mecam（Mac）.command` or `启动 Mecam（Windows）.bat` (needs Node.js), or open the GitHub Pages link.
+- **Play**: download `Mecam-v….zip` from Releases, unzip, double-click `启动 Mecam（Mac）.command` or `启动 Mecam（Windows）.bat` (needs Node.js or Python).
 - **Your own stickers and sounds** are kept in your browser; export / import them as a pack `.zip`.
 - **License**: code MIT. The built-in fan-made images and sounds are not covered by MIT and are for personal, non-commercial fun only; open an issue if you are a creator and want something removed.
 - **Develop**: `npm install`, `npm run dev`, `npm test`, `npm run release`.
