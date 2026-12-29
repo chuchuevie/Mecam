@@ -51,7 +51,7 @@ with zipfile.ZipFile(os.path.join(out, zname)) as z:
     names = z.namelist()
     check('package: Chinese names are marked UTF-8', all(i.flag_bits & 0x800 for i in z.infolist() if not i.filename.isascii()))
     check('package: Mac launcher is executable', all((i.external_attr >> 16) & 0o111 for i in z.infolist() if i.filename.endswith('.command')))
-    check('package: licence texts included', sum('/licenses/' in n and '/app/' not in n for n in names) >= 2)
+    check('package: licence texts included', sum('/licenses/' in n and '/app/' not in n for n in names) >= 3)
     z.extractall(tmp)
 srv = subprocess.Popen(['node', os.path.join(tmp, zname[:-4], 'serve.mjs')], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 time.sleep(1)
@@ -128,6 +128,68 @@ try:
         pg.reload(wait_until='networkidle'); settle(lambda: len(mine()) == 3)
         check('own stickers survive a reload', len(mine()) == 3, mine())
         pg.context.close()
+
+        # sharing: what was erased must be gone from the exported file, and photo metadata (GPS) too
+        x = page(); until(x, 'window.__mecam.pack.thumbs.size >= window.__mecam.pack.stickers.length')
+        def still():  # red left half (to be erased), blue right half
+            im = Image.new('RGB', (100, 100), (0, 0, 255)); im.paste((255, 0, 0), (0, 0, 50, 100)); return im
+        ex = Image.Exif(); ex[0x010e] = 'SECRET-PLACE'
+        fs = {'photo.jpg': ('JPEG', dict(exif=ex, quality=95)), 'edited.png': ('PNG', {}), 'anim.gif': ('GIF', dict(save_all=True, append_images=[still().rotate(180)], duration=80, loop=0))}
+        for n, (fmt, kw) in fs.items(): still().save(os.path.join(tmp, n), fmt, **kw)
+        x.click('[data-sheet="mine"]')
+        xm = lambda: x.evaluate('window.__mecam.pack.user.stickers.map((s) => s.name)')
+        x.evaluate("localStorage.setItem('mecam-claude:bgOpts', JSON.stringify({ auto: false, tol: 40 }))"); x.reload(wait_until='networkidle'); x.click('[data-sheet="mine"]')
+        x.set_input_files('#inImg2', [os.path.join(tmp, n) for n in fs])
+        settle(lambda: len(xm()) == 3)
+        x.evaluate("""() => { const r = {}; for (const s of window.__mecam.pack.user.stickers) if (s.name !== 'photo') r[s.id] = { fringe: 0, ops: [{ k: 'wand', x: 0.1, y: 0.5, tol: 60, rgb: [255, 0, 0] }] }; localStorage.setItem('mecam-claude:cutEdits', JSON.stringify(r)); }""")
+        with x.expect_download(timeout=60000) as dl: x.click('#btnExportMine')
+        shared = os.path.join(tmp, 'shared.zip'); dl.value.save_as(shared)
+        with zipfile.ZipFile(shared) as z:
+            st = {q['name']: q for q in json.loads(z.read('manifest.json'))['stickers']}
+            raw = {n: z.read(q['file']) for n, q in st.items()}
+        def reds(b):
+            im = Image.open(io.BytesIO(b)); n = 0
+            for k in range(getattr(im, 'n_frames', 1)):
+                im.seek(k); n += sum(1 for q in im.convert('RGBA').tobytes()[::4] if q > 150)
+            return n, getattr(im, 'n_frames', 1)
+        check('export: erased part of a still is really gone', set(raw) == {'photo', 'edited', 'anim'} and reds(raw['edited'])[0] == 0, {k: len(v) for k, v in raw.items()})
+        # frame 2 is turned round, so red is on the other side there and the eraser rightly leaves it
+        check('export: erased part of an animation is gone, still animated', st['anim']['animated'] and reds(raw['anim'])[1] == 2 and reds(raw['anim'])[0] == 5000, (st['anim'], reds(raw['anim'])))
+        check('export: no photo metadata', b'SECRET-PLACE' in open(os.path.join(tmp, 'photo.jpg'), 'rb').read() and b'SECRET-PLACE' not in raw['photo'])
+        frames = lambda: x.evaluate("window.__mecam.pack.anims.get(window.__mecam.pack.user.stickers[5]?.id)?.frames.length ?? 0")
+        x.set_input_files('#inPackZip', shared); settle(lambda: len(xm()) == 6 and frames() > 0)
+        check('export can be imported again, animation still moves', len(xm()) == 6 and frames() == 2, (xm(), frames()))
+
+        # a sound that cannot be saved must leave the old one in place
+        import wave
+        wav = os.path.join(tmp, 'mine.wav')
+        with wave.open(wav, 'wb') as w: w.setnchannels(1); w.setsampwidth(2); w.setframerate(8000); w.writeframes(b'\0\0' * 800)
+        slot = "(window.__mecam.pack.user.sounds.find((s) => s.slot === 1))"
+        x.set_input_files('[data-psnd="1"]', wav); settle(lambda: x.evaluate(slot + '.fileName') == 'mine.wav')
+        key = x.evaluate(slot + '.blobKey')
+        x.evaluate("window.__put = IDBObjectStore.prototype.put; IDBObjectStore.prototype.put = function () { throw new DOMException('full', 'QuotaExceededError'); }; 0")
+        x.set_input_files('[data-psnd="1"]', wav); settle(lambda: '存' in x.inner_text('#toast'), 8); time.sleep(1)
+        x.evaluate("IDBObjectStore.prototype.put = window.__put; 0"); x.reload(wait_until='networkidle')
+        settle(lambda: x.evaluate('window.__mecam.pack.user.sounds.length') == 8)
+        kept = x.evaluate("""(k) => new Promise((r) => { const o = indexedDB.open('mecam-claude'); o.onsuccess = () => { const g = o.result.transaction('blobs').objectStore('blobs').get(k); g.onsuccess = () => r(!!g.result); }; })""", key)
+        check('storage full: the old sound is kept', x.evaluate(slot + '.blobKey') == key and kept, (key, kept))
+        x.context.close()
+
+        # camera on, model still loading: it can be switched off; a slow start does not come back to life
+        q = page()
+        q.route('**/models/hand_landmarker.task', lambda r: (time.sleep(2), r.continue_()))
+        q.click('#sGo'); until(q, "document.getElementById('stateTxt').textContent.includes('摄像头已开')")
+        check('model loading: says the camera is on, can be stopped', q.is_enabled('#sGo') and '关闭' in q.inner_text('#sGo'), q.inner_text('#sGo'))
+        q.click('#sGo'); time.sleep(5)
+        check('stopped while loading: camera is off and stays off', q.evaluate("!window.__mecam.running && !document.getElementById('video').srcObject"))
+        q.unroute('**/models/hand_landmarker.task')
+        q.click('#sGo'); until(q, 'window.__mecam.running')
+        q.evaluate("window.__s = document.getElementById('video').srcObject; const s = document.getElementById('sCam'); s.value = s.options[1].value; s.dispatchEvent(new Event('change'))")
+        until(q, "window.__mecam.running && document.getElementById('video').srcObject && document.getElementById('video').srcObject !== window.__s")
+        check('choosing another camera switches at once, old one released', q.evaluate("window.__s.getTracks().every((t) => t.readyState === 'ended')"))
+        q.evaluate("window.dispatchEvent(new Event('pagehide'))")
+        check('leaving the page stops everything', q.evaluate("!window.__mecam.running && !document.getElementById('video').srcObject"))
+        q.context.close()
 
         d = page("navigator.mediaDevices.getUserMedia=()=>Promise.reject(new DOMException('Permission denied','NotAllowedError'))")
         d.click('#sGo'); d.wait_for_selector('#error', state='visible')

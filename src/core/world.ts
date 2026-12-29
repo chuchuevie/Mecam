@@ -214,6 +214,8 @@ export class StickerWorld {
     return list.length;
   }
   clear() { this.inst = []; this.activeId = null; this.follow = null; this.grabs.clear(); }
+  /** the camera stopped: no hand holds anything any more (stickers stay where they are) */
+  release() { this.follow = null; this.grabs.clear(); this.twoHand.clear(); this.sizeTarget.clear(); this.pendingSlap.clear(); this.prevPts.clear(); this.sizeFb = null; }
   select(id: number | null) { this.activeId = id; const s = this.active; if (s) s.z = this.zTop++; }
   isFollowing(id: number) { return this.follow?.id === id; }
   /** v0.15: the held / palm sticker's size is fixed (the hand rested) */

@@ -1,6 +1,6 @@
 // Copies MediaPipe's WASM runtime from node_modules into public/wasm (self-hosted, no CDN) and writes
 // public/asset-manifest.json with sha256 of the model and runtime files for diagnostics/versioning.
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,6 +14,7 @@ if (!existsSync(model)) { console.error('Missing public/models/hand_landmarker.t
 mkdirSync(dst, { recursive: true });
 for (const f of readdirSync(src)) cpSync(join(src, f), join(dst, f));
 // licence texts travel with every copy of the built site
+rmSync(join(root, 'public/licenses'), { recursive: true, force: true });
 mkdirSync(join(root, 'public/licenses'), { recursive: true });
 for (const f of ['LICENSE', 'THIRD_PARTY_NOTICES.md']) cpSync(join(root, f), join(root, 'public/licenses', f));
 cpSync(join(root, 'licenses'), join(root, 'public/licenses'), { recursive: true });

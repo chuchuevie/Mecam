@@ -11,3 +11,10 @@ mecam-*.zip
 *-pack*.zip
 release/out/
 __pycache__/
+# test recordings and drafts stay private
+mecam-claude-session-*.json
+*-qa-*.csv
+*-qa-*.md
+qa-sessions/
+qa-evidence/
+sound-candidates/

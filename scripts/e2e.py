@@ -233,7 +233,8 @@ with sync_playwright() as p:
         pg.click('#btnStop'); b2.close()
 
     csp_blocked = [e for e in console_errors if 'odml.pa.googleapis.com' in e and 'Content Security Policy' in e]
-    check('MediaPipe usage beacon blocked by CSP (expected console message)', True, f'{len(csp_blocked)} blocked attempts during this run')
+    leaked = [h for h in hosts if 'googleapis' in h or 'google' in h]
+    check('MediaPipe usage statistics never leave the page', not leaked, f'{len(csp_blocked)} attempts blocked by the CSP, reached: {leaked}')
     # MediaPipe prints its TFLite delegate notice through console.error; it is information, not a failure
     relevant = [e for e in console_errors if 'favicon' not in e and e not in csp_blocked and not e.startswith('INFO: Created TensorFlow Lite')]
     check('no console/page errors', not relevant, relevant[:5])
