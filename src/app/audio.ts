@@ -39,6 +39,7 @@ export class PlaceholderAudio {
     const t = ctx.currentTime;
     try { v.g.gain.cancelScheduledValues(t); v.g.gain.setValueAtTime(v.g.gain.value, t); v.g.gain.linearRampToValueAtTime(0, t + fade); v.src.stop(t + fade + 0.02); } catch { /* already stopped */ }
   }
+  stopAll(fade = 0.12) { for (const slot of [...this.live.keys()]) this.stop(slot, fade); }
   isPlaying(slot: number) { return this.live.has(slot); }
 
   /** Must be called from a user gesture (Start button) to unlock audio. */

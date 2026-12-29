@@ -9,6 +9,8 @@
  *   Whether they may be published is the user's call (rights field).
  */
 import { STORAGE_NS } from '../core/config';
+import { joinApng } from './apng';
+import { crc32 } from './crc32';
 import { applyRecipe, isEmptyRecipe, loadRecipes, type CutRecipe } from './cutout';
 
 export interface StickerDef { id: string; name: string; blobKey?: string; mime?: string; builtin?: number; /** built-in pack file (served with the app) */ url?: string; file?: string; /** comes from the built-in pack (read-only) */ fromBase?: boolean; animated?: boolean; /** original file kept when the background was removed (undo) */ origBlobKey?: string; /** v0.14 row in the sticker tray (built-in: a group id; yours: the name you gave) */ group?: string; role?: StickerRole }
@@ -94,6 +96,7 @@ async function tx<T>(store: 'blobs' | 'packs', mode: IDBTransactionMode, fn: (s:
     const req = fn(t.objectStore(store));
     t.oncomplete = () => { res(req.result); db.close(); };
     t.onerror = () => { rej(t.error); db.close(); };
+    t.onabort = () => { rej(t.error ?? new DOMException('storage aborted', 'AbortError')); db.close(); }; // e.g. disk full at commit: no error event
   });
 }
 export const putBlob = (key: string, b: Blob) => tx('blobs', 'readwrite', (s) => s.put(b, key));
@@ -115,6 +118,9 @@ interface Anim { frames: { img: Drawable; end: number }[]; total: number }
 const MASK = 64;
 /** stickers are drawn every frame: keep them at most this many px on the long side (big photos made the app lag) */
 const DRAW_MAX = 640;
+/** decoded frames of one animation may take this much memory; a longer one is decoded smaller */
+const ANIM_BYTES = 96 * 1024 * 1024;
+const animSide = (n: number, w: number, h: number) => { const k = Math.min(1, DRAW_MAX / Math.max(w, h)); return Math.max(w, h) * k * Math.min(1, Math.sqrt(ANIM_BYTES / (n * w * k * h * k * 4))); };
 /**
  * Crop away fully transparent margins, so a sticker's box (selection, grabbing, slapping) is only as big as the
  * picture you can see. Cut-out images keep their original canvas size, which can be mostly empty.
@@ -199,7 +205,7 @@ export async function decodeFrames(b: Blob, animated: boolean, maxFrames = 300):
       const frames: Drawable[] = [], durs: number[] = [];
       for (let i = 0; i < n; i++) {
         const { image } = await dec.decode({ frameIndex: i });
-        frames.push(await displayBitmap(image as unknown as ImageBitmapSource));
+        frames.push(await displayBitmap(image as unknown as ImageBitmapSource, animSide(n, image.displayWidth, image.displayHeight)));
         durs.push(Math.max(20, (image.duration ?? 100000) / 1000));
         image.close();
       }
@@ -210,10 +216,10 @@ export async function decodeFrames(b: Blob, animated: boolean, maxFrames = 300):
   return { frames: [await displayBitmap(bmp)], durs: [100] };
 }
 
-async function displayBitmap(src: ImageBitmapSource): Promise<ImageBitmap> {
+async function displayBitmap(src: ImageBitmapSource, side = DRAW_MAX): Promise<ImageBitmap> {
   const d = src as unknown as { width?: number; height?: number; displayWidth?: number; displayHeight?: number };
   const w = d.displayWidth ?? d.width ?? DRAW_MAX, h = d.displayHeight ?? d.height ?? DRAW_MAX;
-  const k = Math.min(1, DRAW_MAX / Math.max(w, h));
+  const k = Math.min(1, side / Math.max(w, h));
   return k < 1 ? createImageBitmap(src, { resizeWidth: Math.round(w * k), resizeHeight: Math.round(h * k), resizeQuality: 'high' }) : createImageBitmap(src);
 }
 
@@ -333,7 +339,7 @@ export class PackRuntime {
       let t = 0;
       for (let i = 0; i < n; i++) {
         const { image } = await dec.decode({ frameIndex: i });
-        const bmp = await displayBitmap(image as unknown as ImageBitmapSource);
+        const bmp = await displayBitmap(image as unknown as ImageBitmapSource, animSide(n, image.displayWidth, image.displayHeight));
         t += Math.max(20, (image.duration ?? 100000) / 1000);
         image.close();
         frames.push({ img: recipe ? withRecipe(bmp, recipe) : bmp, end: t });
@@ -397,17 +403,19 @@ export class PackRuntime {
         const img = new Image();
         img.src = url;
         await img.decode();
-        if (s.animated) {
+        // no ImageDecoder and touched up: show the edited first frame, never the unedited animation
+        const moving = s.animated && !recipe;
+        if (moving) {
           // no ImageDecoder in this browser: an <img> kept in the page keeps animating, and drawImage takes its current frame
           if (!this.animHost) { this.animHost = document.createElement('div'); this.animHost.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1px;overflow:hidden;opacity:0.01;pointer-events:none'; document.body.appendChild(this.animHost); }
           this.animHost.appendChild(img);
         }
-        let still: Drawable = s.animated ? img : await displayBitmap(img).catch(() => img);
-        if (recipe && !s.animated) still = withRecipe(still, recipe);
-        const draw: Drawable = s.animated ? img : trimAlpha(still);
+        let still: Drawable = moving ? img : await displayBitmap(img).catch(() => img);
+        if (recipe) still = withRecipe(still, recipe);
+        const draw: Drawable = moving ? img : trimAlpha(still);
         this.images.set(s.id, draw);
         this.makeMask(s.id, draw);
-        if (!s.animated) {
+        if (!moving) {
           // thumbnail from the trimmed image so the tile shows the sticker, not its empty margins
           this.thumbs.set(s.id, thumbOf(draw));
         }
@@ -485,8 +493,6 @@ export async function loadBuiltinPack(): Promise<PackManifest> {
 }
 
 // ---------------------------------------------------------------- zip (store only) for exporting a pack
-const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
-function crc32(b: Uint8Array) { let c = 0xffffffff; for (let i = 0; i < b.length; i++) c = CRC[(c ^ b[i]) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; }
 export function makeZip(files: { name: string; data: Uint8Array }[]): Blob {
   const enc = new TextEncoder();
   const parts: Uint8Array[] = []; const central: Uint8Array[] = [];
@@ -509,26 +515,68 @@ export function makeZip(files: { name: string; data: Uint8Array }[]): Blob {
   return new Blob([...parts, ...central, new Uint8Array(e.buffer)] as BlobPart[], { type: 'application/zip' });
 }
 
-/** Everything in "My uploads" (images after cut-out / erasing, sounds, pairings) as a pack zip that can become the built-in set. */
-export async function exportUserPackZip(u: PackManifest): Promise<Blob> {
+const encode = (c: HTMLCanvasElement, type: string) => new Promise<Blob>((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error('could not encode image'))), type, 0.92));
+/**
+ * The file to share for a sticker: touch-ups are drawn into the pixels (the stored file still has what was erased),
+ * and stills are encoded afresh, which leaves out photo metadata such as the place it was taken.
+ * null: it cannot be written small enough to be imported again.
+ */
+export async function shareableImage(b: Blob, animated: boolean, r?: CutRecipe): Promise<{ blob: Blob; animated: boolean } | null> {
+  const recipe = isEmptyRecipe(r) ? undefined : r;
+  if (!recipe) {
+    if (animated) return { blob: b, animated };
+    const bmp = await createImageBitmap(b);
+    const type = b.type === 'image/jpeg' ? 'image/jpeg' : 'image/png';
+    for (const side of [2048, 1024, DRAW_MAX]) {
+      const k = Math.min(1, side / Math.max(bmp.width, bmp.height));
+      const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(bmp.width * k)); c.height = Math.max(1, Math.round(bmp.height * k));
+      c.getContext('2d')!.drawImage(bmp, 0, 0, c.width, c.height);
+      const out = await encode(c, type);
+      if (out.size <= LIMITS.imageBytes) return { blob: out, animated: false };
+    }
+    return null;
+  }
+  const { frames, durs } = await decodeFrames(b, animated);
+  const done = frames.map((f) => withRecipe(f, recipe));
+  if (done.length === 1) return { blob: await encode(done[0], 'image/png'), animated: false };
+  for (const k of [1, 0.6, 0.35]) {
+    const pngs: Uint8Array[] = [];
+    for (const f of done) {
+      let c = f;
+      if (k < 1) { c = document.createElement('canvas'); c.width = Math.max(1, Math.round(f.width * k)); c.height = Math.max(1, Math.round(f.height * k)); c.getContext('2d')!.drawImage(f, 0, 0, c.width, c.height); }
+      pngs.push(new Uint8Array(await (await encode(c, 'image/png')).arrayBuffer()));
+    }
+    const out = joinApng(pngs, durs);
+    if (out.length <= LIMITS.imageBytes) return { blob: new Blob([out], { type: 'image/png' }), animated: true };
+  }
+  return null;
+}
+
+/** Everything in "My uploads" (images after cut-out / erasing, sounds, pairings) as a pack zip that can become the built-in set.
+ *  `failed`: stickers that could not be written, `still`: animations of which only the first frame could be. */
+export async function exportUserPackZip(u: PackManifest): Promise<{ zip: Blob; failed: string[]; still: string[] }> {
+  const recipes = loadRecipes(), failed: string[] = [], still: string[] = [];
   const ext = (mime?: string, name?: string) => (mime?.split('/')[1]?.replace('jpeg', 'jpg').replace('mpeg', 'mp3').replace('x-wav', 'wav') || name?.split('.').pop() || 'bin');
   const files: { name: string; data: Uint8Array }[] = [];
   const out: PackManifest = { ...u, id: 'default', stickers: [], sounds: [] };
   for (const s of u.stickers) {
-    const b = s.blobKey ? await getBlob(s.blobKey) : undefined;
-    if (!b) continue;
+    const src = s.blobKey ? await getBlob(s.blobKey) : undefined;
+    const img = src && await shareableImage(src, !!s.animated, recipes[s.id]).catch(() => null);
+    if (!img) { failed.push(s.name); continue; } // never fall back to the unedited file
+    if (s.animated && !img.animated) still.push(s.name);
+    const b = img.blob;
     const file = `stickers/${s.id}.${ext(b.type || s.mime)}`;
     files.push({ name: file, data: new Uint8Array(await b.arrayBuffer()) });
-    out.stickers.push({ id: s.id, name: s.name, file, animated: s.animated, mime: b.type || s.mime, group: s.group });
+    out.stickers.push({ id: s.id, name: s.name, file, animated: img.animated, mime: b.type, group: s.group });
   }
   for (const s of u.sounds) {
     const b = s.blobKey ? await getBlob(s.blobKey) : undefined;
     const file = b ? `sounds/slot${s.slot}.${ext(b.type || s.mime, s.fileName)}` : undefined;
     if (b && file) files.push({ name: file, data: new Uint8Array(await b.arrayBuffer()) });
-    out.sounds.push({ slot: s.slot, label: s.label, file, rate: s.rate, gain: s.gain, stickerId: s.stickerId });
+    out.sounds.push({ slot: s.slot, label: s.customLabel || s.label, file, rate: s.rate, gain: s.gain, stickerId: s.stickerId });
   }
   files.unshift({ name: 'manifest.json', data: new TextEncoder().encode(JSON.stringify(out, null, 2)) });
-  return makeZip(files);
+  return { zip: makeZip(files), failed, still };
 }
 
 /** inflate, giving up as soon as the output passes `max` (the sizes written in a zip cannot be trusted) */
@@ -580,7 +628,7 @@ export async function readZip(buf: ArrayBuffer): Promise<Map<string, Uint8Array>
 
 /** v0.13: a sticker pack zip (manifest.json + files, the format "export" writes and the built-in pack uses); a folder
  *  prefix inside the zip (zipping a folder) is fine. Images without a manifest are taken as stickers too. */
-export function parsePackZip(files: Map<string, Uint8Array>): { stickers: { name: string; data: Uint8Array; mime: string; animated?: boolean; group?: string }[]; sounds: { slot: number; label: string; data: Uint8Array; mime: string; fileName: string; rate: number; gain: number }[] } {
+export function parsePackZip(files: Map<string, Uint8Array>): { stickers: { id?: string; name: string; data: Uint8Array; mime: string; animated?: boolean; group?: string }[]; sounds: { slot: number; label: string; data: Uint8Array; mime: string; fileName: string; rate: number; gain: number; stickerId?: string }[] } {
   const mf = [...files.keys()].find((k) => k === 'manifest.json' || k.endsWith('/manifest.json'));
   const root = mf ? mf.slice(0, mf.length - 'manifest.json'.length) : '';
   const mimeOf = (f: string) => { const x = f.split('.').pop()!.toLowerCase(); return ({ png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', mp3: 'audio/mpeg', wav: 'audio/wav', ogg: 'audio/ogg', m4a: 'audio/mp4', aac: 'audio/aac' } as Record<string, string>)[x] ?? 'application/octet-stream'; };
@@ -595,11 +643,11 @@ export function parsePackZip(files: Map<string, Uint8Array>): { stickers: { name
     const base = (f: string) => f.split('/').pop()!;
     m.groups = arr(m.groups).filter((g) => typeof g.name === 'string');
     m.stickers = arr(m.stickers).filter((s) => typeof s.file === 'string' && /^image\/(png|jpeg|gif|webp)$/.test(mimeOf(s.file)))
-      .map((s) => ({ ...s, name: str(s.name, base(s.file!).replace(/\.[^.]+$/, '')), mime: mimeOf(s.file!), animated: typeof s.animated === 'boolean' ? s.animated : undefined, group: typeof s.group === 'string' ? s.group : undefined }));
+      .map((s) => ({ ...s, name: str(s.name, base(s.file!).replace(/\.[^.]+$/, '')), mime: mimeOf(s.file!), animated: typeof s.animated === 'boolean' ? s.animated : undefined, group: typeof s.group === 'string' ? s.group.slice(0, 20) : undefined }));
     m.sounds = arr(m.sounds).filter((s) => typeof s.file === 'string' && Number.isInteger(s.slot))
       .map((s) => ({ ...s, label: str(s.label, `slot ${s.slot}`, 40), mime: mimeOf(s.file!), rate: num(s.rate, 0.5, 2), gain: num(s.gain, 0, 1.5) }));
-    for (const s of m.stickers ?? []) { const d = s.file && files.get(root + s.file); if (d) res.stickers.push({ name: s.name, data: d, mime: s.mime || mimeOf(s.file!), animated: s.animated, group: s.group && m.groups?.find((g) => g.id === s.group)?.name || s.group }); }
-    for (const s of m.sounds ?? []) { const d = s.file && files.get(root + s.file); if (d && s.slot >= 1 && s.slot <= SLOTS.length) res.sounds.push({ slot: s.slot, label: s.label, data: d, mime: s.mime || mimeOf(s.file!), fileName: s.file!.split('/').pop()!, rate: s.rate ?? 1, gain: s.gain ?? 1 }); }
+    for (const s of m.stickers ?? []) { const d = s.file && files.get(root + s.file); if (d) res.stickers.push({ id: typeof s.id === 'string' ? s.id : undefined, name: s.name, data: d, mime: s.mime || mimeOf(s.file!), animated: s.animated, group: s.group && m.groups?.find((g) => g.id === s.group)?.name || s.group }); }
+    for (const s of m.sounds ?? []) { const d = s.file && files.get(root + s.file); if (d && s.slot >= 1 && s.slot <= SLOTS.length) res.sounds.push({ slot: s.slot, label: s.label, data: d, mime: s.mime || mimeOf(s.file!), fileName: s.file!.split('/').pop()!, rate: s.rate ?? 1, gain: s.gain ?? 1, stickerId: typeof s.stickerId === 'string' ? s.stickerId : undefined }); }
   } else {
     for (const [k, d] of files) if (/\.(png|jpe?g|gif|webp)$/i.test(k)) res.stickers.push({ name: k.split('/').pop()!.replace(/\.[^.]+$/, ''), data: d, mime: mimeOf(k) });
   }

@@ -122,8 +122,15 @@ const HIDDEN_KEY = STORAGE_NS + 'hiddenBuiltin';
 function hiddenBuiltin(): Set<string> { try { return new Set(JSON.parse(localStorage.getItem(HIDDEN_KEY) ?? '[]')); } catch { return new Set(); } }
 function setHiddenBuiltin(s: Set<string>) { try { localStorage.setItem(HIDDEN_KEY, JSON.stringify([...s])); } catch { /* ignore */ } }
 let builtinAll: PackManifest['stickers'] = [];
+// a file is deleted only after the pack without it is saved; new files are removed again if saving fails
+let deadKeys: string[] = [], freshKeys: string[] = [];
+const dropBlob = (key: string) => { deadKeys.push(key); };
+async function putFresh(key: string, b: Blob) { freshKeys.push(key); await putBlob(key, b); }
+let packUnread = false;
 async function loadActivePack() {
-  userPack = (await loadPack('my-pack').catch(() => undefined)) ?? emptyUserManifest();
+  // storage that cannot be read is not an empty pack: saving over it would lose everything
+  packUnread = false;
+  userPack = (await loadPack('my-pack').catch(() => { packUnread = true; return undefined; })) ?? emptyUserManifest();
   // older packs have fewer sound slots: add the missing ones (v0.8 has eight)
   for (const slot of SLOTS) if (!userPack.sounds.some((s) => s.slot === slot)) userPack.sounds.push({ slot, label: `slot ${slot}`, rate: 1, gain: 1 });
   userPack.sounds.sort((a, b) => a.slot - b.slot);
@@ -148,6 +155,10 @@ let showHistory = false;
 const session = new QASession();
 let running = false;
 let starting = false;
+let cameraOn = false; // picture is there, the model may still be loading
+let startId = 0; // a start that was cancelled must not finish
+let handModel: Promise<void> | null = null;
+let inferErrors = 0;
 let loopHandle = 0;
 let mirror = true;
 let mode: DiagMode = 'C';
@@ -176,25 +187,30 @@ function addLog(s: string) { log.push(s); if (log.length > 400) log.shift(); }
 async function start() {
   if (running || starting) return;
   showError(null);
+  const id = ++startId, cancelled = () => id !== startId;
   starting = true; syncStudioState();
   $<HTMLButtonElement>('btnStart').disabled = true;
   try {
     $('status').textContent = 'unlocking audio...';
     await readyAudio();
+    if (cancelled()) return;
     $('status').textContent = 'requesting camera...';
     cameraInfo = await camera.start($<HTMLSelectElement>('selCam').value || undefined);
+    if (cancelled()) { if (!running && !starting) camera.stop(); return; }
+    cameraOn = true; $<HTMLButtonElement>('btnStop').disabled = false; syncStudioState();
     // unplugged, or taken away by the system: say so instead of freezing on the last frame
-    camera.stream?.getVideoTracks()[0]?.addEventListener('ended', () => { if (running) { stop(); showError(t('errCamLost')); } });
+    camera.stream?.getVideoTracks()[0]?.addEventListener('ended', () => { if (running || starting) { stop(); showError(t('errCamLost')); } });
     refreshCameras();
     $('status').textContent = 'loading hand model (local files)...';
-    if (!tracker.info) {
+    if (!tracker.info) await (handModel ??= (async () => {
       const info = await tracker.init($<HTMLSelectElement>('selDelegate').value as 'GPU' | 'CPU');
       delegate = info.delegate + (info.fallbackReason ? ' (GPU failed -> CPU)' : '');
       addLog(`[model] HandLandmarker ready: ${info.delegate} in ${info.initMs.toFixed(0)} ms${info.fallbackReason ? ' | GPU error: ' + info.fallbackReason : ''}`);
-    }
+    })().finally(() => { handModel = null; }));
+    if (cancelled()) return;
     canvas.width = video.videoWidth || 1280;
     canvas.height = video.videoHeight || 720;
-    pipeline.reset(); upstream.reset(); laugh.reset();
+    pipeline.reset(); upstream.reset(); laugh.reset(); inferErrors = 0;
     void initFace();
     running = true;
     // v0.16: the viewfinder corners open out; the first hands found get a light sweep
@@ -205,6 +221,7 @@ async function start() {
     scheduleNext();
     $('status').textContent = `running · camera "${cameraInfo.label}" ${video.videoWidth}x${video.videoHeight}`;
   } catch (e) {
+    if (cancelled()) { if (!running && !starting) camera.stop(); return; }
     const err = e as DOMException;
     const name = err?.name ?? '';
     const hint = name === 'NotAllowedError' ? 'Camera permission was denied. Allow camera access for 127.0.0.1 in the browser (and macOS System Settings > Privacy > Camera), then retry.'
@@ -216,13 +233,14 @@ async function start() {
     $('status').textContent = 'error';
     stop();
   } finally {
-    $<HTMLButtonElement>('btnStart').disabled = running;
-    starting = false; syncStudioState();
+    if (!cancelled()) { $<HTMLButtonElement>('btnStart').disabled = running; starting = false; syncStudioState(); }
   }
 }
 /** what a player can do about it, in their language */
 function startErrorText(err: DOMException): string {
   const name = err?.name ?? '', msg = String(err?.message ?? err);
+  if (!window.isSecureContext) return t('errInsecure');
+  if (name === 'NotAllowedError' && window.top !== window) return t('errFrame');
   if (name === 'NotAllowedError') return t('errDenied');
   if (name === 'NotFoundError' || name === 'OverconstrainedError') return t('errNoCam');
   if (name === 'NotReadableError' || name === 'AbortError') return t('errBusy');
@@ -235,8 +253,10 @@ function stop() {
   pipeline.stop(); // no actions after stop
   if (laugh.laughing) onLaughEnd();
   puppet.hide(); puppetHand = null;
-  audio.stop(8); laughFx.stopOrbit(performance.now()); laugh.reset();
+  audio.stopAll(); laughFx.stopOrbit(performance.now()); laugh.reset();
+  startId++; starting = false; cameraOn = false;
   running = false;
+  world.release();
   document.body.classList.remove('running');
   if (loopHandle && 'cancelVideoFrameCallback' in video) (video as any).cancelVideoFrameCallback(loopHandle);
   loopHandle = 0;
@@ -246,6 +266,7 @@ function stop() {
   $<HTMLButtonElement>('btnStart').disabled = false;
   if ($('status').textContent !== 'error') $('status').textContent = 'stopped (camera tracks released)';
   latest = null;
+  syncStudioState();
 }
 
 function scheduleNext() {
@@ -256,10 +277,19 @@ function scheduleNext() {
 
 function onVideoFrame() {
   if (!running) return;
+  // a phone that is turned swaps width and height
+  if (video.videoWidth && (canvas.width !== video.videoWidth || canvas.height !== video.videoHeight)) {
+    const kx = video.videoWidth / canvas.width, ky = video.videoHeight / canvas.height;
+    canvas.width = video.videoWidth; canvas.height = video.videoHeight;
+    for (const s of world.inst) { s.x *= kx; s.y *= ky; }
+    world.release(); pipeline.reset(); upstream.reset(); worldDirty = true;
+  }
   try {
     const r = tracker.detect(video);
     if (r) processFrame(r.frame, r.inferMs);
+    inferErrors = 0;
   } catch (e) {
+    if (++inferErrors >= 30) stop();
     showError(isLab() ? `Inference error: ${(e as Error).message}` : t('errInfer'));
   }
   if (faceOn && faceState === 'ready') {
@@ -373,13 +403,13 @@ function syncFaceBtn() {
 function processFrame(frame: ReturnType<typeof toFrameInput>, inferMs: number, fromReplay = false) {
   const fr = pipeline.process(frame);
   if (!fr) return;
-  const up = upstream.process(frame);
+  const up = isLab() ? upstream.process(frame) : null; // a second engine, for comparison in the lab only
   latest = fr; latestUp = up; lastInfer = inferMs;
   fpsCount++;
   const now = performance.now();
   if (now - fpsT > 500) { fps = (fpsCount * 1000) / (now - fpsT); fpsCount = 0; fpsT = now; }
   if (!fromReplay && isLab()) {
-    const rec = toRecord(fr, up, inferMs);
+    const rec = toRecord(fr, up ?? undefined, inferMs);
     buffer.push(rec);
     fullRecord?.push(rec);
   }
@@ -829,8 +859,11 @@ let packMsg = '';
 const bgOpts = (() => { try { return { auto: true, tol: 40, ...JSON.parse(localStorage.getItem(STORAGE_NS + 'bgOpts') || '{}') } as { auto: boolean; tol: number }; } catch { return { auto: true, tol: 40 }; } })();
 const saveBgOpts = () => { try { localStorage.setItem(STORAGE_NS + 'bgOpts', JSON.stringify(bgOpts)); } catch { /* ignore */ } };
 async function saveUserPack(reload = true) {
+  if (packUnread) throw new Error('storage could not be read');
   userPack.version++;
   await savePack(userPack);
+  freshKeys = [];
+  for (const k of deadKeys.splice(0)) await delBlob(k).catch(() => {});
   if (reload) await loadActivePack();
   renderPack();
   if (!document.body.classList.contains('lab')) renderStudioPanel();
@@ -870,7 +903,7 @@ function renderPack() {
     <table><tr><th>slot</th><th>label</th><th>file</th><th>rate / gain</th><th>pops sticker</th></tr>${rows}</table>
     <div class="mut">Short clips (0.3–2 s) work best. Audio ≤ ${LIMITS.audioBytes >> 20} MB. Changes are saved at once.</div></div>
   ${lab ? `<div class="card"><div class="big">Make my uploads the built-in set (lab)</div>
-    <div class="mut">Downloads everything in "My stickers" and "Sounds" (after cut-out / erasing) as one .zip. Put the zip into the project folder and restart with the launcher: it becomes the built-in set that every user of this copy sees. The pack folder is not committed to git.</div>
+    <div class="mut">Downloads everything in "My stickers" and "Sounds" (after cut-out / erasing) as one .zip. Put the zip into the project folder and restart with the launcher: it becomes the built-in set of that local copy only. The repository's own pack (public/packs/default) is not touched.</div>
     <button id="btnZip" class="primary">Download pack (.zip)</button></div>` : ''}
   <div class="card labOnly"><div class="big">Rights (for your own record)</div>
     <div class="row">status <select id="selRights"><option value="original">original / made by me</option><option value="licensed">licensed (I have permission)</option><option value="personal-use-unverified">unverified: personal local use only, do not publish</option></select></div>
@@ -904,7 +937,7 @@ function renderPack() {
   const cm = $('btnClearMine');
   cm.onclick = async () => {
     if (cm.dataset.sure !== '1') { cm.dataset.sure = '1'; cm.textContent = 'Click again to remove them all'; setTimeout(() => { cm.dataset.sure = ''; cm.textContent = 'Remove all my stickers'; }, 3000); return; }
-    for (const s of u.stickers) { if (s.blobKey) await delBlob(s.blobKey).catch(() => {}); if (s.origBlobKey) await delBlob(s.origBlobKey).catch(() => {}); }
+    for (const s of u.stickers) { if (s.blobKey) dropBlob(s.blobKey); if (s.origBlobKey) dropBlob(s.origBlobKey); }
     const gone = new Set(u.stickers.map((s) => s.id));
     u.stickers = [];
     for (const so of u.sounds) if (so.stickerId && gone.has(so.stickerId)) so.stickerId = undefined;
@@ -912,7 +945,7 @@ function renderPack() {
     await saveUserPack();
   };
   const zb = document.getElementById('btnZip');
-  if (zb) zb.onclick = async () => { zb.textContent = 'packing…'; const z = await exportUserPackZip(userPack); const a = document.createElement('a'); a.href = URL.createObjectURL(z); a.download = `mecam-pack-${new Date().toISOString().slice(0, 10)}.zip`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); zb.textContent = 'Download pack (.zip)'; packMsg = 'Pack downloaded: move it into the project folder and restart the launcher.'; renderPack(); };
+  if (zb) zb.onclick = async () => { zb.textContent = 'packing…'; const { zip: z } = await exportUserPackZip(userPack); const a = document.createElement('a'); a.href = URL.createObjectURL(z); a.download = `mecam-pack-${new Date().toISOString().slice(0, 10)}.zip`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); zb.textContent = 'Download pack (.zip)'; packMsg = 'Pack downloaded: move it into the project folder and restart the launcher.'; renderPack(); };
   $<HTMLInputElement>('inImg').onchange = async (e) => {
     const files = Array.from((e.target as HTMLInputElement).files ?? []);
     const bad: string[] = [];
@@ -922,12 +955,12 @@ function renderPack() {
       if (f.size > LIMITS.imageBytes) { bad.push(`${f.name}: larger than ${LIMITS.imageBytes >> 20} MB`); continue; }
       if (u.stickers.length >= LIMITS.maxStickers) { bad.push(`${f.name}: max ${LIMITS.maxStickers} stickers`); continue; }
       const key = newKey();
-      await putBlob(key, f);
+      await putFresh(key, f);
       const def: (typeof u.stickers)[number] = { id: 's' + key, name: f.name.replace(/\.[^.]+$/, ''), blobKey: key, mime: f.type, animated: await isAnimated(f) };
       // animated images go in as they are; still images lose a plain white / solid background if asked
       if (!def.animated && bgOpts.auto) {
         const r = await removeBackground(f, bgOpts.tol).catch(() => ({ reason: 'failed' } as { blob?: Blob; reason?: string }));
-        if (r.blob) { const k2 = newKey(); await putBlob(k2, r.blob); def.origBlobKey = key; def.blobKey = k2; def.mime = 'image/png'; cut++; }
+        if (r.blob) { const k2 = newKey(); await putFresh(k2, r.blob); def.origBlobKey = key; def.blobKey = k2; def.mime = 'image/png'; cut++; }
       }
       u.stickers.push(def);
       added++;
@@ -945,7 +978,7 @@ function renderPack() {
     b.disabled = true; b.textContent = 'working…';
     const r = await removeBackground(src, bgOpts.tol).catch((er) => ({ reason: (er as Error).message } as { blob?: Blob; reason?: string }));
     if (!r.blob) { packMsg = `${s.name}: not removed (${r.reason})`; renderPack(); return; }
-    const k2 = newKey(); await putBlob(k2, r.blob);
+    const k2 = newKey(); await putFresh(k2, r.blob);
     s.origBlobKey = s.blobKey; s.blobKey = k2; s.mime = 'image/png';
     packMsg = `${s.name}: background removed`;
     await saveUserPack(false); await loadActivePack();
@@ -954,7 +987,7 @@ function renderPack() {
   el.querySelectorAll<HTMLButtonElement>('[data-undo]').forEach((b) => (b.onclick = async () => {
     const s = u.stickers[Number(b.dataset.undo)];
     if (!s?.origBlobKey) return;
-    if (s.blobKey) await delBlob(s.blobKey).catch(() => {});
+    if (s.blobKey) dropBlob(s.blobKey);
     s.blobKey = s.origBlobKey; s.origBlobKey = undefined; s.mime = undefined;
     packMsg = `${s.name}: original restored`;
     await saveUserPack(false); await loadActivePack();
@@ -964,8 +997,8 @@ function renderPack() {
   el.querySelectorAll<HTMLButtonElement>('[data-dn]').forEach((b) => (b.onclick = () => move(Number(b.dataset.dn), 1)));
   el.querySelectorAll<HTMLButtonElement>('[data-rm]').forEach((b) => (b.onclick = async () => {
     const [s] = u.stickers.splice(Number(b.dataset.rm), 1);
-    if (s?.blobKey) await delBlob(s.blobKey).catch(() => {});
-    if (s?.origBlobKey) await delBlob(s.origBlobKey).catch(() => {});
+    if (s?.blobKey) dropBlob(s.blobKey);
+    if (s?.origBlobKey) dropBlob(s.origBlobKey);
     for (const so of u.sounds) if (so.stickerId === s?.id) so.stickerId = undefined;
     await saveUserPack();
   }));
@@ -978,15 +1011,15 @@ function renderPack() {
     await audio.unlock();
     try { await audio.ctx!.decodeAudioData(await f.arrayBuffer()); } catch { packMsg = `${f.name}: this browser cannot decode it (try WAV or MP3)`; renderPack(); return; }
     const s = snd(slot);
-    if (s.blobKey) await delBlob(s.blobKey).catch(() => {});
+    if (s.blobKey) dropBlob(s.blobKey);
     s.blobKey = newKey(); s.mime = f.type; s.fileName = f.name;
     if (!s.stickerId && u.stickers[slot - 1]) s.stickerId = u.stickers[slot - 1].id;
     if (/^slot \d$/.test(s.label)) s.label = f.name.replace(/\.[^.]+$/, '').slice(0, 24);
-    await putBlob(s.blobKey, f);
+    await putFresh(s.blobKey, f);
     packMsg = `slot ${slot}: ${f.name} saved.`;
     await saveUserPack();
   }));
-  el.querySelectorAll<HTMLButtonElement>('[data-clr]').forEach((b) => (b.onclick = async () => { const s = snd(Number(b.dataset.clr)); if (s.blobKey) await delBlob(s.blobKey).catch(() => {}); s.blobKey = undefined; s.fileName = undefined; await saveUserPack(); }));
+  el.querySelectorAll<HTMLButtonElement>('[data-clr]').forEach((b) => (b.onclick = async () => { const s = snd(Number(b.dataset.clr)); if (s.blobKey) dropBlob(s.blobKey); s.blobKey = undefined; s.fileName = undefined; await saveUserPack(); }));
   el.querySelectorAll<HTMLButtonElement>('[data-play]').forEach((b) => (b.onclick = async () => { await audio.unlock(); const slot = Number(b.dataset.play); const r = audio.play(slot); scene.apply({ type: 'PLAY_SOUND', t: 0, frameId: 0, source: 'gesture', side: 'Left', confidence: 1, payload: { slot }, cause: 'test-button' } as never, canvas.width, canvas.height, performance.now(), { x: canvas.width * 0.25, y: canvas.height * 0.6 }); addLog(`[pack] test slot ${slot} -> ${r}`); }));
   el.querySelectorAll<HTMLInputElement>('[data-lab]').forEach((i) => (i.onchange = () => { snd(Number(i.dataset.lab)).label = i.value.slice(0, 40); void saveUserPack(false); }));
   el.querySelectorAll<HTMLInputElement>('[data-rate]').forEach((i) => (i.onchange = () => { snd(Number(i.dataset.rate)).rate = Math.max(0.5, Math.min(2, Number(i.value) || 1)); void saveUserPack(); }));
@@ -1004,11 +1037,12 @@ async function deleteStickerNow(id: string) {
   if (!s) return;
   userPack.stickers.splice(i, 1);
   for (let k = world.inst.length - 1; k >= 0; k--) if (world.inst[k].defId === s.id) world.remove(world.inst[k].id);
-  if (s.blobKey) await delBlob(s.blobKey).catch(() => {});
-  if (s.origBlobKey) await delBlob(s.origBlobKey).catch(() => {});
+  if (s.blobKey) dropBlob(s.blobKey);
+  if (s.origBlobKey) dropBlob(s.origBlobKey);
   for (const so of userPack.sounds) if (so.stickerId === s.id) so.stickerId = undefined;
   worldDirty = true;
   await saveUserPack();
+  saveRecipe(s.id, null);
 }
 /**
  * v0.14 sticker editor, for built-in stickers and your own, stills and animations. Touch-ups are kept as a small
@@ -1124,7 +1158,7 @@ async function openCutEditor(id: string) {
   if (orig0 && mine) orig0.onclick = () => packEdit(async () => {
     const mine = userPack.stickers.find((q) => q.id === id);
     if (!mine?.origBlobKey) return;
-    if (mine.blobKey) await delBlob(mine.blobKey).catch(() => {});
+    if (mine.blobKey) dropBlob(mine.blobKey);
     mine.blobKey = mine.origBlobKey; mine.origBlobKey = undefined; mine.mime = undefined;
     close(); await saveUserPack(false); await loadActivePack(); renderSheet(); toast(t('undoCut'));
   });
@@ -1229,7 +1263,7 @@ $('tab-about').innerHTML = `<div class="card"><div class="big">About this build<
   <ul><li>Inference: MediaPipe Tasks Vision ${TASKS_VISION_VERSION} HandLandmarker, on-device, self-hosted model and WASM. No uploads.</li>
   <li>Input is never mirrored; the "Mirror preview" button changes the display only.</li>
   <li>Identity: motion-based one-to-one association + decaying evidence from (1) model label, normalized once, and (2) 3D geometric chirality. Unknown instead of guesses.</li>
-  <li>Built-in content is original (see public/packs/default/SOURCES.txt). Your own images/sounds (Pack tab) stay in this browser only and are never uploaded or committed.</li>
+  <li>Built-in stickers and sounds: see packs/default/SOURCES.txt for where they come from. Your own images/sounds (Pack tab) stay in this browser only and are never uploaded or committed.</li>
   <li>Storage namespace: <code>${STORAGE_NS}</code> (browser storage of this address only).</li></ul></div>`;
 
 // ------------------------------------------------------------------ wiring
@@ -1241,6 +1275,7 @@ async function refreshCameras() {
   sel.value = cur;
 }
 $('btnStart').onclick = start;
+$('selCam').onchange = () => { if (running || starting) { stop(); void start(); } };
 $('btnStop').onclick = stop;
 $('btnMirror').onclick = () => { mirror = !mirror; $('btnMirror').textContent = `Mirror preview: ${mirror ? 'ON' : 'OFF'}`; addLog(`[ui] preview mirror ${mirror ? 'ON' : 'OFF'} (display only)`); };
 $('segMode').querySelectorAll<HTMLButtonElement>('button').forEach((b) => (b.onclick = () => {
@@ -1290,7 +1325,13 @@ document.addEventListener('keydown', (e) => {
   if (v) setVerdict(lastFinishedTrial(), v);
   if (e.key === 'n' || e.key === 'N') { const i = CASES.findIndex((c) => c.id === qaCase); qaCase = CASES[(i + 1) % CASES.length].id; renderQA(true); }
 });
-window.addEventListener('pagehide', () => camera.stop());
+window.addEventListener('pagehide', () => { if (running || starting) stop(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { if (laugh.laughing) onLaughEnd(); laugh.reset(); audio.stopAll(); return; }
+  if (!running) return;
+  if (camera.stream?.getVideoTracks()[0]?.readyState !== 'live') { stop(); showError(t('errCamLost')); }
+  else if (video.paused) void video.play().catch(() => {});
+});
 window.addEventListener('beforeunload', (e) => { if (session.trials.length) { e.preventDefault(); } });
 setInterval(() => {
   if (activeTab === 'hands') panelHands();
@@ -1364,9 +1405,12 @@ function addToStage(defId: string, btn?: HTMLElement) {
 }
 /** pack edits run one after another: two at once (a zip and an image dropped together) overwrote each other's changes */
 function packEdit(fn: () => Promise<void>): Promise<void> {
-  const run = packChain.then(fn).catch((e) => {
+  const run = packChain.then(fn).catch(async (e) => {
     addLog(`[pack] ${(e as Error)?.message ?? e}`);
     toast(t((e as DOMException)?.name === 'QuotaExceededError' ? 'storageFull' : 'saveFailed'));
+    deadKeys = [];
+    for (const k of freshKeys.splice(0)) await delBlob(k).catch(() => {});
+    await loadActivePack().catch(() => {}); renderSheet(); // back to what is really saved
   });
   packChain = run;
   return run;
@@ -1383,11 +1427,11 @@ async function importImagesNow(files: File[]) {
     if (f.size > LIMITS.imageBytes) { bad.push(t('tooBig', { f: f.name, m: LIMITS.imageBytes >> 20 })); continue; }
     if (u.stickers.length >= LIMITS.maxStickers) { bad.push(t('trayFull', { n: LIMITS.maxStickers })); break; }
     const key = newKey();
-    await putBlob(key, f);
+    await putFresh(key, f);
     const def: (typeof u.stickers)[number] = { id: 's' + key, name: f.name.replace(/\.[^.]+$/, ''), blobKey: key, mime: f.type, animated: await isAnimated(f) };
     if (!def.animated && bgOpts.auto) {
       const r = await removeBackground(f, bgOpts.tol).catch(() => ({ reason: 'failed' } as { blob?: Blob; reason?: string }));
-      if (r.blob) { const k2 = newKey(); await putBlob(k2, r.blob); def.origBlobKey = key; def.blobKey = k2; def.mime = 'image/png'; cut++; }
+      if (r.blob) { const k2 = newKey(); await putFresh(k2, r.blob); def.origBlobKey = key; def.blobKey = k2; def.mime = 'image/png'; cut++; }
     }
     u.stickers.push(def);
     added++;
@@ -1404,23 +1448,25 @@ async function importPackNow(f: File) {
   let p: ReturnType<typeof parsePackZip>;
   try { p = parsePackZip(await readZip(await f.arrayBuffer())); } catch { toast(t('badZip')); return; }
   if (!p.stickers.length && !p.sounds.length) { toast(t('badZip')); return; }
-  const u = userPack;
+  const u = userPack, ids = new Map<string, string>();
   let s = 0, a = 0;
   for (const st of p.stickers) {
     if (u.stickers.length >= LIMITS.maxStickers) break;
     const blob = new Blob([st.data as Uint8Array<ArrayBuffer>], { type: st.mime });
     if (blob.size > LIMITS.imageBytes) continue;
-    const key = newKey(); await putBlob(key, blob);
-    u.stickers.push({ id: 's' + key, name: st.name, blobKey: key, mime: st.mime, animated: st.animated ?? await isAnimated(new File([blob], st.name, { type: st.mime })) });
+    const key = newKey(); await putFresh(key, blob);
+    u.stickers.push({ id: 's' + key, name: st.name, blobKey: key, mime: st.mime, animated: st.animated ?? await isAnimated(new File([blob], st.name, { type: st.mime })), group: st.group });
+    if (st.id) ids.set(st.id, 's' + key);
+    if (st.group && !(u.groups ?? []).some((g) => g.name === st.group)) u.groups = [...(u.groups ?? []), { id: st.group, name: st.group }];
     s++;
   }
   for (const so of p.sounds) {
     const blob = new Blob([so.data as Uint8Array<ArrayBuffer>], { type: so.mime });
     if (blob.size > LIMITS.audioBytes) continue;
     const cur = u.sounds.find((q) => q.slot === so.slot)!;
-    if (cur.blobKey) await delBlob(cur.blobKey).catch(() => {});
-    const key = newKey(); await putBlob(key, blob);
-    Object.assign(cur, { blobKey: key, mime: so.mime, fileName: so.fileName, label: so.label, rate: so.rate, gain: so.gain });
+    if (cur.blobKey) dropBlob(cur.blobKey);
+    const key = newKey(); await putFresh(key, blob);
+    Object.assign(cur, { blobKey: key, mime: so.mime, fileName: so.fileName, label: so.label, customLabel: undefined, rate: so.rate, gain: so.gain, stickerId: (so.stickerId && ids.get(so.stickerId)) || cur.stickerId });
     a++;
   }
   await saveUserPack(false); await loadActivePack();
@@ -1428,11 +1474,11 @@ async function importPackNow(f: File) {
   toast(t('imported', { s, a }));
 }
 async function exportMine() {
-  const blob = await exportUserPackZip(userPack);
+  const { zip: blob, failed, still } = await exportUserPackZip(userPack);
   const d = new Date(), f = `mecam-my-stickers-${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}.zip`;
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = f; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-  toast(t('exported', { f }));
+  toast([t('exported', { f }), still.length ? t('exportStill', { n: still.join('、') }) : '', failed.length ? t('exportFailed', { n: failed.join('、') }) : ''].filter(Boolean).join(' · '));
 }
 async function setSoundFileNow(slot: number, f: File) {
   if (!(f.type.startsWith('audio/') || /\.(mp3|wav|ogg|m4a|aac|webm)$/i.test(f.name))) { toast(t('notAudio', { f: f.name })); return; }
@@ -1440,10 +1486,10 @@ async function setSoundFileNow(slot: number, f: File) {
   await audio.unlock();
   try { await audio.ctx!.decodeAudioData(await f.arrayBuffer()); } catch { toast(t('cantDecode', { f: f.name })); return; }
   const s = userPack.sounds.find((q) => q.slot === slot)!;
-  if (s.blobKey) await delBlob(s.blobKey).catch(() => {});
+  if (s.blobKey) dropBlob(s.blobKey);
   s.blobKey = newKey(); s.mime = f.type; s.fileName = f.name;
   s.label = f.name.replace(/\.[^.]+$/, '').slice(0, 24);
-  await putBlob(s.blobKey, f);
+  await putFresh(s.blobKey, f);
   await saveUserPack();
   renderStudioPanel();
   toast(t('soundSaved', { n: slot }));
@@ -1490,7 +1536,7 @@ function renderSheet() {
       <span class="seg" role="tablist"><button role="tab" data-sheet="builtin" class="${sheetTab === 'builtin' ? 'on' : ''}" aria-selected="${sheetTab === 'builtin'}">${t('sheetBuiltin')}</button><button role="tab" data-sheet="mine" class="${sheetTab === 'mine' ? 'on' : ''}" aria-selected="${sheetTab === 'mine'}">${t('sheetMine')}${mine.length ? ` ${mine.length}` : ''}</button></span>
       <span class="grow"></span>
       ${sheetTab === 'builtin' && hiddenBuiltin().size ? `<button class="plain" id="btnUnhide">${t('restoreHidden', { n: hiddenBuiltin().size })}</button>` : ''}
-      ${sheetTab === 'mine' ? `<label class="plain uploadBtn ico" title="${t('importPack')}"><button type="button" tabindex="-1" class="plain">${t('importPack')}</button><input type="file" id="inPackZip" accept=".zip,application/zip"></label>${mine.length ? `<button class="plain" id="btnExportMine">${t('exportMine')}</button>` : ''}` : ''}
+      ${sheetTab === 'mine' ? `<label class="plain uploadBtn ico" title="${t('importPack')}"><button type="button" tabindex="-1" class="plain">${t('importPack')}</button><input type="file" id="inPackZip" accept=".zip,application/zip"></label>${mine.length || userPack.sounds.some((q) => q.blobKey) ? `<button class="plain" id="btnExportMine">${t('exportMine')}</button>` : ''}` : ''}
       <span class="count">${t('onStage', { n: world.inst.length })}</span>
       <button class="plain" id="btnDelSel2">${t('removeSelected')}</button>
       <button class="plain" id="btnClear2">${t('clearStage')}</button>
@@ -1510,7 +1556,7 @@ function renderSheet() {
   const pz = document.getElementById('inPackZip') as HTMLInputElement | null;
   if (pz) pz.onchange = () => { const f = pz.files?.[0]; if (f) void importPack(f); };
   const xb = document.getElementById('btnExportMine');
-  if (xb) xb.onclick = () => void exportMine();
+  if (xb) xb.onclick = () => void exportMine().catch((e) => { addLog(`[pack] export: ${(e as Error).message}`); toast(t('saveFailed')); });
   const inp = document.getElementById('inImg2') as HTMLInputElement | null;
   if (inp) inp.onchange = (e) => { const fs = Array.from((e.target as HTMLInputElement).files ?? []); if (fs.length) void importImages(fs); };
   $('btnDelSel2').onclick = () => { if (world.activeId != null) { world.remove(world.activeId); pipeline.router.endFollow(); worldDirty = true; renderSheet(); } };
@@ -1626,7 +1672,7 @@ function renderStudioPanel() {
   });
   el.querySelectorAll<HTMLButtonElement>('[data-prestore]').forEach((b) => (b.onclick = () => packEdit(async () => {
     const s = userPack.sounds.find((q) => q.slot === Number(b.dataset.prestore))!;
-    if (s.blobKey) await delBlob(s.blobKey).catch(() => {});
+    if (s.blobKey) dropBlob(s.blobKey);
     s.blobKey = undefined; s.fileName = undefined; s.label = `slot ${s.slot}`;
     await saveUserPack(); renderStudioPanel();
   })));
@@ -1634,7 +1680,7 @@ function renderStudioPanel() {
 // control capsule on the stage mirrors the (hidden) lab controls
 $('btnHelp').onclick = openHow;
 $('sLab').onclick = () => { if (!__PLAYER__) setUiMode(true); };
-$('sGo').onclick = () => (running ? $('btnStop') : $('btnStart')).click();
+$('sGo').onclick = () => (running || cameraOn ? $('btnStop') : $('btnStart')).click();
 $('sReset').onclick = () => $('btnResetObj').click();
 $('sFace').onclick = () => {
   faceOn = !faceOn;
@@ -1648,10 +1694,10 @@ $('sMute').onclick = () => { const m = $<HTMLInputElement>('ckMute'); m.checked 
 $<HTMLInputElement>('sVol').oninput = (e) => { const r = $<HTMLInputElement>('rngVol'); r.value = (e.target as HTMLInputElement).value; r.dispatchEvent(new Event('input')); };
 function syncStudioState() {
   const go = $('sGo');
-  $<HTMLButtonElement>('sGo').disabled = starting;
+  $<HTMLButtonElement>('sGo').disabled = starting && !cameraOn;
   document.title = isLab() ? 'Mecam Gesture Lab' : t('docTitle');
-  go.innerHTML = starting ? `${IC.cam}<span>${t('stateStarting')}</span>` : running ? `${IC.stop}<span>${t('stop')}</span>` : `${IC.cam}<span>${t('start')}</span>`;
-  $('stateTxt').textContent = starting ? t('loading') : running ? t('stateLive') : t('stateIdle');
+  go.innerHTML = starting && !cameraOn ? `${IC.cam}<span>${t('stateStarting')}</span>` : running || cameraOn ? `${IC.stop}<span>${t('stop')}</span>` : `${IC.cam}<span>${t('start')}</span>`;
+  $('stateTxt').textContent = starting ? t(cameraOn ? 'loading' : 'stateAsking') : running ? t('stateLive') : t('stateIdle');
   const l = $<HTMLSelectElement>('selCam'), sc = $<HTMLSelectElement>('sCam');
   sc.innerHTML = l.innerHTML; sc.value = l.value;
 }
