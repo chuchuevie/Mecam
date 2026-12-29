@@ -1,233 +1,246 @@
 {
   "schema": 1,
   "id": "default",
-  "version": 4,
-  "name": "奶蛙 Naiwa",
+  "version": 5,
+  "name": "小奶盒 Milky",
   "stickers": [
     {
-      "id": "pengfu-gif",
+      "id": "giggle",
+      "name": "笑到发抖",
+      "file": "stickers/giggle.webp",
+      "animated": true,
+      "mime": "image/webp",
+      "group": "anim",
+      "role": "laugh"
+    },
+    {
+      "id": "dance",
+      "name": "摇摆跳舞",
+      "file": "stickers/dance.webp",
+      "animated": true,
+      "mime": "image/webp",
+      "group": "anim"
+    },
+    {
+      "id": "bikkie-dance",
+      "name": "饼干仔跳舞",
+      "file": "stickers/bikkie-dance.webp",
+      "animated": true,
+      "mime": "image/webp",
+      "group": "anim",
+      "role": "egg"
+    },
+    {
+      "id": "laugh",
       "name": "捧腹大笑",
-      "file": "stickers/pengfu-gif.gif",
-      "animated": true,
-      "mime": "image/gif",
-      "group": "naiwa-gif"
+      "file": "stickers/laugh.webp",
+      "animated": false,
+      "mime": "image/webp",
+      "group": "milky",
+      "role": "laugh"
     },
     {
-      "id": "baotou-gif",
+      "id": "headlaugh",
       "name": "抱头大笑",
-      "file": "stickers/baotou-gif.gif",
-      "animated": true,
-      "mime": "image/gif",
-      "group": "naiwa-gif"
-    },
-    {
-      "id": "cebing",
-      "name": "侧身捧肚",
-      "file": "stickers/cebing.png",
+      "file": "stickers/headlaugh.webp",
       "animated": false,
-      "mime": "image/png",
-      "group": "naiwa"
+      "mime": "image/webp",
+      "group": "milky",
+      "role": "laugh"
     },
     {
-      "id": "pengfu",
-      "name": "经典捧腹",
-      "file": "stickers/pengfu.png",
-      "animated": false,
-      "mime": "image/png",
-      "group": "naiwa"
-    },
-    {
-      "id": "zhini",
+      "id": "point",
       "name": "指你大笑",
-      "file": "stickers/zhini.png",
+      "file": "stickers/point.webp",
       "animated": false,
-      "mime": "image/png",
-      "group": "naiwa"
+      "mime": "image/webp",
+      "group": "milky",
+      "role": "laugh"
     },
     {
-      "id": "yangtou",
-      "name": "仰头大笑",
-      "file": "stickers/yangtou.png",
+      "id": "back",
+      "name": "笑翻了",
+      "file": "stickers/back.webp",
       "animated": false,
-      "mime": "image/png",
-      "group": "naiwa"
+      "mime": "image/webp",
+      "group": "milky",
+      "role": "laugh"
     },
     {
-      "id": "yangtou2",
-      "name": "仰头捧腹",
-      "file": "stickers/yangtou2.png",
-      "animated": false,
-      "mime": "image/png",
-      "group": "naiwa"
-    },
-    {
-      "id": "zhanzi",
-      "name": "正面站姿",
-      "file": "stickers/zhanzi.png",
-      "animated": false,
-      "mime": "image/png",
-      "group": "naiwa"
-    },
-    {
-      "id": "zhizhi",
-      "name": "指指点点",
-      "file": "stickers/zhizhi.png",
-      "animated": false,
-      "mime": "image/png",
-      "group": "naiwa"
-    },
-    {
-      "id": "biye",
+      "id": "v",
       "name": "比耶吐舌",
-      "file": "stickers/biye.png",
+      "file": "stickers/v.webp",
       "animated": false,
-      "mime": "image/png",
-      "group": "naiwa"
+      "mime": "image/webp",
+      "group": "milky",
+      "role": "fist"
     },
     {
-      "id": "zhangkai",
+      "id": "hug",
       "name": "张开双手",
-      "file": "stickers/zhangkai.png",
+      "file": "stickers/hug.webp",
       "animated": false,
-      "mime": "image/png",
-      "group": "naiwa"
-    },
-    {
-      "id": "baobi",
-      "name": "抱臂站立",
-      "file": "stickers/baobi.png",
-      "animated": false,
-      "mime": "image/png",
-      "group": "naiwa"
-    },
-    {
-      "id": "maomao",
-      "name": "猫猫趴",
-      "file": "stickers/maomao.png",
-      "animated": false,
-      "mime": "image/png",
-      "group": "naiwa"
-    },
-    {
-      "id": "tuosai",
-      "name": "趴着托腮",
-      "file": "stickers/tuosai.png",
-      "animated": false,
-      "mime": "image/png",
-      "group": "naiwa"
-    },
-    {
-      "id": "dunzhe",
-      "name": "蹲着托腮",
-      "file": "stickers/dunzhe.png",
-      "animated": false,
-      "mime": "image/png",
-      "group": "naiwa"
-    },
-    {
-      "id": "paxing",
-      "name": "吐舌爬行",
-      "file": "stickers/paxing.png",
-      "animated": false,
-      "mime": "image/png",
-      "group": "naiwa"
-    },
-    {
-      "id": "naishu-biye",
-      "name": "奶鼠比耶",
-      "file": "stickers/naishu-biye.png",
-      "animated": false,
-      "mime": "image/png",
-      "group": "naiwa-gif"
-    },
-    {
-      "id": "naishu-spin",
-      "name": "奶鼠比耶转圈",
-      "file": "stickers/naishu-spin.webp",
-      "animated": true,
       "mime": "image/webp",
-      "group": "naiwa-gif"
+      "group": "milky"
     },
     {
-      "id": "naishu-dance",
-      "name": "奶鼠摇摆跳舞",
-      "file": "stickers/naishu-dance.webp",
-      "animated": true,
+      "id": "stand",
+      "name": "站好",
+      "file": "stickers/stand.webp",
+      "animated": false,
       "mime": "image/webp",
-      "group": "naiwa-gif"
+      "group": "milky"
+    },
+    {
+      "id": "arms",
+      "name": "抱臂",
+      "file": "stickers/arms.webp",
+      "animated": false,
+      "mime": "image/webp",
+      "group": "milky"
+    },
+    {
+      "id": "cheek",
+      "name": "托腮",
+      "file": "stickers/cheek.webp",
+      "animated": false,
+      "mime": "image/webp",
+      "group": "milky"
+    },
+    {
+      "id": "wow",
+      "name": "哇",
+      "file": "stickers/wow.webp",
+      "animated": false,
+      "mime": "image/webp",
+      "group": "milky"
+    },
+    {
+      "id": "oh",
+      "name": "啊？",
+      "file": "stickers/oh.webp",
+      "animated": false,
+      "mime": "image/webp",
+      "group": "milky"
+    },
+    {
+      "id": "sleep",
+      "name": "困了",
+      "file": "stickers/sleep.webp",
+      "animated": false,
+      "mime": "image/webp",
+      "group": "milky"
+    },
+    {
+      "id": "love",
+      "name": "爱你",
+      "file": "stickers/love.webp",
+      "animated": false,
+      "mime": "image/webp",
+      "group": "milky"
+    },
+    {
+      "id": "meh",
+      "name": "无语",
+      "file": "stickers/meh.webp",
+      "animated": false,
+      "mime": "image/webp",
+      "group": "milky"
+    },
+    {
+      "id": "bikkie",
+      "name": "饼干仔",
+      "file": "stickers/bikkie.webp",
+      "animated": false,
+      "mime": "image/webp",
+      "group": "bikkie",
+      "role": "egg"
+    },
+    {
+      "id": "bikkie-v",
+      "name": "饼干仔眨眼",
+      "file": "stickers/bikkie-v.webp",
+      "animated": false,
+      "mime": "image/webp",
+      "group": "bikkie",
+      "role": "egg"
     }
   ],
   "sounds": [
     {
       "slot": 1,
-      "label": "神秘叫声 1",
-      "file": "sounds/s1.mp3",
+      "label": "咕噜",
+      "file": "sounds/s1.wav",
       "rate": 1,
       "gain": 1
     },
     {
       "slot": 2,
-      "label": "神秘叫声 2",
-      "file": "sounds/s2.mp3",
+      "label": "啵",
+      "file": "sounds/s2.wav",
       "rate": 1,
       "gain": 1
     },
     {
       "slot": 3,
-      "label": "神秘叫声 3",
-      "file": "sounds/s3.mp3",
+      "label": "哇哦",
+      "file": "sounds/s3.wav",
       "rate": 1,
       "gain": 1
     },
     {
       "slot": 4,
-      "label": "神秘叫声 4",
-      "file": "sounds/s4.mp3",
+      "label": "嘿嘿",
+      "file": "sounds/s4.wav",
       "rate": 1,
       "gain": 1
     },
     {
       "slot": 5,
       "label": "喵",
-      "file": "sounds/s5.mp3",
+      "file": "sounds/s5.wav",
       "rate": 1,
       "gain": 1
     },
     {
       "slot": 6,
-      "label": "奶鼠",
-      "file": "sounds/s6.mp3",
+      "label": "饼干仔",
+      "file": "sounds/s6.wav",
       "rate": 1,
       "gain": 1
     },
     {
       "slot": 7,
-      "label": "奶蛙大笑",
-      "file": "sounds/s8.wav",
+      "label": "大笑",
+      "file": "sounds/s7.wav",
       "rate": 1,
       "gain": 1
     },
     {
       "slot": 8,
-      "label": "奶蛙长笑",
+      "label": "长笑",
       "file": "sounds/s8.wav",
       "rate": 1,
       "gain": 1
     }
   ],
-  "rights": {
-    "status": "personal-use-unverified",
-    "source": "naiwahub.com / Nailong-Studio NaiWa-Wallpaper (see SOURCES.txt)",
-    "notes": "Collected from the web; commercial license not verified. Personal, non-commercial use only. Kept out of the git repo. Sounds: cut from recordings the user supplied (奶蛙多种音效, 奶鼠, miao, 奶蛙大笑), 2026-12-18."
-  },
   "groups": [
     {
-      "id": "naiwa-gif",
-      "name": "动图 · 奶鼠"
+      "id": "anim",
+      "name": "动图"
     },
     {
-      "id": "naiwa",
-      "name": "奶蛙静图"
+      "id": "milky",
+      "name": "小奶盒"
+    },
+    {
+      "id": "bikkie",
+      "name": "饼干仔"
     }
-  ]
+  ],
+  "rights": {
+    "status": "original",
+    "source": "art/make_pack.py",
+    "notes": "Original to Mecam, MIT like the code."
+  }
 }

@@ -1,26 +1,5 @@
-音频
-《奶蛙-大笑》原视频 https://github.com/Nailong-Studio/NaiWa-Wallpaper/blob/036afc4f4930c90e78c0a8e26d4a2da6606c95e2/videos/奶蛙-大笑.mp4
-在线播放 https://naiwahub.com/zh/memes/ghn-naiwa-wallpaper-1c05a2a8af20
-经典大笑取自原片 1.81–11.97 秒，短版取自 1.81–5.84 秒。保留原速和音调，结尾轻微淡出。
+内置贴纸和声音都是本项目原创，由 art/make_pack.py 画出、合成，没有使用任何他人的图片、录音或角色。
+和代码一样按 MIT 协议授权。
 
-动图
-捧腹大笑 https://naiwahub.com/zh/memes/gh-nailong-memes-6c3f221c3fca
-抱头大笑 https://naiwahub.com/zh/memes/dot-naiwa-0340
-凝视后爆笑 https://naiwahub.com/zh/memes/dot-naiwa-0826
-笑到飞起 https://naiwahub.com/zh/memes/dot-naiwa-0247
-
-图片
-经典捧腹 https://naiwahub.com/zh/memes/dot-naiwa-0032
-仰头大笑 https://naiwahub.com/zh/memes/dot-naiwa-0056
-指你大笑 https://naiwahub.com/zh/memes/dot-naiwa-0057
-正面站姿透明底 https://naiwahub.com/zh/assets
-
-以上为网络收集素材，未核实商用授权。
-
-声音（2026-12-18）：由用户提供的录音剪辑而成：奶蛙多种音效.m4a（嘎嘎迪拉虾、干巴爹、嘎啾塞、安迪）、奶鼠.m4a、miao.m4a（低沉喵）、奶蛙大笑.m4a。未核实授权，仅个人非商业使用。
-
-贴纸（2026-12-19）：用户提供的 IMG_4066–IMG_4075 截图（原图带小红书水印），已抠图并去掉水印。删除了内置动图「凝视后爆笑」「笑到飞起」。未核实授权，仅个人非商业使用。
-
-2026-12-22：奶鼠比耶（静图）、奶鼠比耶转圈、奶鼠摇摆跳舞（动图）由用户提供，已抠图（动图存为带透明的 WebP）。全部奶蛙静图重新修了白边。声音 1、2、5 的显示名改为「奶蛙叫声 1/2/3」（声音本身不变）。未核实授权，仅个人非商业使用。
-
-2026-12-22：声音 1–4 的显示名改为「神秘叫声 1–4」，5 改为「喵」（声音本身不变）。
+The built-in stickers and sounds are original to this project: drawn and synthesised by art/make_pack.py.
+No picture, recording or character from anyone else is used. MIT, like the code.

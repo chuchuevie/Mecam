@@ -111,7 +111,7 @@ const D = {
   notAudio: ['{f} 不是音频文件', '{f} is not an audio file'],
   tooBig: ['{f} 太大了（上限 {m} MB）', '{f} is too large (max {m} MB)'],
   cantDecode: ['浏览器无法播放 {f}，换成 WAV 或 MP3 试试', 'This browser cannot play {f}; try WAV or MP3'],
-  docTitle: ['Mecam · 奶蛙手势相机', 'Mecam · hand-gesture sticker camera'],
+  docTitle: ['Mecam · 手势贴纸相机', 'Mecam · hand-gesture sticker camera'],
   errDenied: ['摄像头权限被拒绝了。点地址栏左边的图标，把摄像头改成「允许」，再点一次「开启摄像头」。Mac 还要在「系统设置 → 隐私与安全性 → 摄像头」里允许这个浏览器。', 'Camera access was denied. Click the icon left of the address bar, set the camera to "Allow", then start again. On a Mac, also allow this browser under System Settings > Privacy & Security > Camera.'],
   errNoCam: ['没有找到摄像头。接上摄像头，或者在下面换一个，再试一次。', 'No camera found. Connect one or pick another below, then try again.'],
   errBusy: ['摄像头正被别的软件或标签页占用。关掉它们，再试一次。', 'The camera is in use by another app or tab. Close it, then try again.'],

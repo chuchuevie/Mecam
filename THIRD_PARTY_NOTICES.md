@@ -1,6 +1,6 @@
 # Third-party notices
 
-Mecam's own code is MIT (see `LICENSE`). The images and sounds in `public/packs/default` are fan-made material by others and are not covered; see `SOURCES.txt` there. It ships with:
+Mecam's own code, built-in stickers and built-in sounds are MIT (see `LICENSE`). It ships with:
 
 - **MediaPipe** (Google LLC), Apache License 2.0 (`licenses/APACHE-2.0.txt`). Source: https://github.com/google-ai-edge/mediapipe
   - `@mediapipe/tasks-vision` 1.1.0 (npm; its WASM is copied to `public/wasm/` at build time), unmodified

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { deflateRawSync } from 'node:zlib';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { ZIP_MAX_BYTES, makeZip, parsePackZip, readZip } from '../src/app/pack';
 import { APP_VERSION } from '../src/core/config';
 
@@ -59,5 +59,12 @@ describe('v1.1 packs from other people', () => {
 describe('v1.1 release metadata', () => {
   it('package.json and the app show the same version', () => {
     expect(JSON.parse(readFileSync('package.json', 'utf8')).version).toBe(APP_VERSION);
+  });
+  it('the built-in pack is complete and marked original', () => {
+    const m = JSON.parse(readFileSync('public/packs/default/manifest.json', 'utf8'));
+    for (const f of [...m.stickers, ...m.sounds]) expect(existsSync('public/packs/default/' + f.file), f.file).toBe(true);
+    expect(m.sounds.map((s: { slot: number }) => s.slot)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    for (const r of ['laugh', 'fist', 'egg']) expect(m.stickers.some((s: { role?: string }) => s.role === r)).toBe(true);
+    expect(m.rights.status).toBe('original');
   });
 });
